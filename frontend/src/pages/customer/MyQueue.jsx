@@ -11,6 +11,11 @@ import { notifySuccess } from "../../utils/toast";
 
 const progress = ["Booked", "Waiting", "Your Turn", "In Service", "Completed"];
 const activeStatuses = ["Waiting", "Your Turn", "In Service"];
+const visibleQueueStatuses = [
+  ...activeStatuses,
+  "Scheduled",
+  "Emergency Closed",
+];
 
 export default function MyQueue() {
   const {
@@ -56,6 +61,13 @@ export default function MyQueue() {
     () => customerQueues.filter((q) => activeStatuses.includes(q.entry.status)),
     [customerQueues],
   );
+  const visibleQueues = useMemo(
+    () =>
+      customerQueues.filter((q) =>
+        visibleQueueStatuses.includes(q.entry.status),
+      ),
+    [customerQueues],
+  );
   const scheduledNoticeEntry = customerQueues.find(
     (q) =>
       q.entry.isSameDayScheduled &&
@@ -65,30 +77,32 @@ export default function MyQueue() {
       ),
   )?.entry;
   const selected =
-    customerQueues.find((q) => q.entry.id === selectedId) ||
+    visibleQueues.find((q) => q.entry.id === selectedId) ||
     activeBookings[0] ||
-    customerQueues[0] ||
+    visibleQueues[0] ||
     null;
 
   useEffect(() => {
     if (!selectedId && activeBookings[0])
       setSelectedId(activeBookings[0].entry.id);
-    if (selectedId && !customerQueues.some((q) => q.entry.id === selectedId))
-      setSelectedId(activeBookings[0]?.entry.id || null);
-  }, [activeBookings, customerQueues, selectedId]);
+    if (selectedId && !visibleQueues.some((q) => q.entry.id === selectedId))
+      setSelectedId(
+        activeBookings[0]?.entry.id || visibleQueues[0]?.entry.id || null,
+      );
+  }, [activeBookings, visibleQueues, selectedId]);
 
   // An emailed link (?closure=<booking id>) only opens that booking. The customer still
   // chooses wait or refund with an explicit button; a link never changes a booking itself.
   useEffect(() => {
     const bookingId = new URLSearchParams(window.location.search).get("closure");
     if (!bookingId || handledClosureAction.current === bookingId) return;
-    const target = customerQueues.find(
+    const target = visibleQueues.find(
       (q) => q.entry.bookingId === bookingId || q.entry.id === bookingId,
     );
     if (!target) return;
     handledClosureAction.current = bookingId;
     setSelectedId(target.entry.id);
-  }, [customerQueues]);
+  }, [visibleQueues]);
 
   // The refund phone number starts as the one on the customer's profile.
   useEffect(() => {
@@ -171,7 +185,7 @@ export default function MyQueue() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAcceptedBooking, customerQueues.length]);
 
-  if (!customerQueues.length)
+  if (!visibleQueues.length)
     return (
       <>
         <AwaitingBookings />
@@ -345,7 +359,7 @@ export default function MyQueue() {
       <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
         <div>
           <p className="label">My queue</p>
-          <h1 className="text-5xl">Track your bookings</h1>
+          <h1 className="text-5xl">Track your queue</h1>
           <p className="text-coffee/70 mt-1">
             Each active ticket is tracked independently.
           </p>
@@ -357,7 +371,7 @@ export default function MyQueue() {
       </div>
 
       <div className="space-y-2 mb-10">
-        {customerQueues.map((q) => {
+        {visibleQueues.map((q) => {
           const qActive = activeOf(q.shop.queues?.[q.barberId] || []);
           const pos = qActive.findIndex((e) => e.id === q.entry.id) + 1;
           const isActive = activeStatuses.includes(q.entry.status);
