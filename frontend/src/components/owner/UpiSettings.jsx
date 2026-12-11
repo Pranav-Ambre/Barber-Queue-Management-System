@@ -76,8 +76,8 @@ export default function UpiSettings({ shopId }) {
   };
 
   return (
-    <section className="border border-khaki bg-card p-5 mb-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <section className="payment-qr-card border border-khaki bg-card p-5 mb-8">
+      <div className="payment-qr-heading flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h2 className="text-2xl">UPI payment QR</h2>
           <p className="text-sm text-soft mt-1">
@@ -90,8 +90,8 @@ export default function UpiSettings({ shopId }) {
         </span>
       </div>
 
-      <div className="grid md:grid-cols-[220px_1fr] gap-6 mt-5 items-start">
-        <div className="border border-khaki bg-white p-3 aspect-square grid place-items-center">
+      <div className="payment-qr-body grid md:grid-cols-[220px_1fr] gap-6 mt-5 items-start">
+        <div className="payment-qr-preview border border-khaki bg-white p-3 aspect-square grid place-items-center">
           {preview ? (
             <img
               src={preview}
@@ -103,8 +103,8 @@ export default function UpiSettings({ shopId }) {
           )}
         </div>
 
-        <div className="space-y-4">
-          <label className="btn-ghost inline-flex cursor-pointer">
+        <div className="payment-qr-controls">
+          <label className="payment-qr-upload btn-ghost inline-flex cursor-pointer">
             <Upload size={16} />
             Choose QR image
             <input name="fileField"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Users } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
 import {
@@ -152,22 +153,22 @@ export default function Queue() {
   };
   if (!barbers.length)
     return (
-      <>
+      <div className="owner-queue-page">
         <PageHead title="Queue" />
         <Empty
           title="No barbers"
           text="Add a barber to start managing queues."
         />
-      </>
+      </div>
     );
   return (
-    <>
+    <div className="owner-queue-page">
       <PageHead
         title="Queue"
         sub="Each barber has an independent queue. Position 1 is automatically marked Your Turn. Skipped customers move to the end of the queue."
       />
       {(awaiting.length > 0 || payError) && (
-        <section className="border border-brass bg-card p-5 mb-10">
+        <section className="queue-review-panel queue-payment-panel">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-2xl">Payments awaiting your confirmation</h2>
             <span className="text-sm text-soft">{awaiting.length} waiting</span>
@@ -260,7 +261,7 @@ export default function Queue() {
       )}
 
       {(serviceEdits.length > 0 || serviceEditError) && (
-        <section className="border border-khaki bg-card p-5 mb-10">
+        <section className="queue-review-panel queue-service-edits-panel">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-2xl">Service changes awaiting review</h2>
             <span className="text-sm text-soft">{serviceEdits.length} pending</span>
@@ -288,7 +289,7 @@ export default function Queue() {
         </section>
       )}
 
-      <div className="grid xl:grid-cols-2 gap-10">
+      <div className="owner-queue-grid">
         {barbers.map((b) => {
           const barberQueue = queues[b.id] || [];
           const list = activeOf(barberQueue);
@@ -302,18 +303,20 @@ export default function Queue() {
           const hasSvc = list.some((e) => e.status === "In Service");
           const firstWaiting = list.find((e) => e.status === "Waiting");
           return (
-            <section key={b.id}>
-              <div className="flex items-center justify-between border-b border-coffee pb-2">
-                <h2 className="text-3xl uppercase tracking-wide">{b.name}</h2>
-                <span className="text-sm flex items-center gap-2">
+            <section key={b.id} className="owner-queue-barber-panel">
+              <div className="owner-queue-barber-heading">
+                <h2>{b.name}</h2>
+                <span>
                   <StatusBadge s={b.status} />
-                  {list.length} active
+                  <b>{list.length} active</b>
                 </span>
               </div>
               {list.length === 0 ? (
-                <p className="py-8 text-sm text-coffee/60">
-                  No active queue for {b.name}.
-                </p>
+                <div className="owner-queue-empty">
+                  <Users size={20} />
+                  <p>No active queue</p>
+                  <span>New customers joining {b.name}'s queue will appear here.</span>
+                </div>
               ) : (
                 list.map((e, i) => {
                   const wait = etaFor(services, queues[b.id] || [], i);
@@ -324,10 +327,10 @@ export default function Queue() {
                     services.find((s) => s.id === e.service)?.name;
                   const totalDur = e.serviceDuration || d;
                   return (
-                    <div key={e.id} className="py-4 border-b border-khaki">
-                      <div className="flex flex-wrap justify-between gap-2">
-                        <div>
-                          <span className="font-serif text-3xl mr-3">
+                    <article key={e.id} className="owner-queue-ticket">
+                      <div className="owner-queue-ticket-top">
+                        <div className="owner-queue-ticket-customer">
+                          <span className="owner-queue-token">
                             #{e.token}
                           </span>
                           <b>
@@ -340,14 +343,14 @@ export default function Queue() {
                               Booked by {e.name}
                             </span>
                           )}
-                          <p className="text-sm text-coffee/70">
+                          <p className="owner-queue-ticket-summary">
                             {svcNames} · {totalDur} min · ₹{Number(e.paymentAmount || 0).toFixed(2)} total · Position {i + 1} · {i}{" "}
                             ahead
                           </p>
                         </div>
-                        <div className="text-right text-sm">
+                        <div className="owner-queue-ticket-state">
                           <StatusBadge s={e.status} />
-                          <p className="mt-1">
+                          <p>
                             {e.status === "In Service" ||
                             e.status === "Your Turn"
                               ? "Now"
@@ -356,7 +359,7 @@ export default function Queue() {
                         </div>
                       </div>
                       {e.status === "Your Turn" && (
-                        <div className="mt-3 bg-brass/10 p-3 text-sm">
+                        <div className="owner-queue-arrival">
                           <div className="flex flex-wrap gap-2 mb-2">
                             {Object.entries(ARR).map(([k, v]) => (
                               <button
@@ -386,7 +389,7 @@ export default function Queue() {
                           )}
                         </div>
                       )}
-                      <div className="flex flex-wrap gap-2 mt-3">
+                      <div className="owner-queue-ticket-actions">
                         {hasPendingEdit && <p className="w-full text-xs text-coffee/70">Review the service payment or refund before moving this ticket past the waiting stage.</p>}
                         {e.status === "Waiting" &&
                           e.id === firstWaiting?.id && (
@@ -460,13 +463,13 @@ export default function Queue() {
                           Contact customer
                         </button>
                       </div>
-                    </div>
+                    </article>
                   );
                 })
               )}
               {scheduled.length > 0 && (
-                <div className="mt-5 border border-brass/40 bg-brass/5">
-                  <div className="px-4 py-3 border-b border-brass/30">
+                <div className="owner-queue-scheduled">
+                  <div className="owner-queue-scheduled-heading">
                     <h3 className="font-semibold">Same-day scheduled appointments</h3>
                     <p className="text-xs text-coffee/70 mt-1">
                       Accepted slots are protected from normal queue bookings.
@@ -480,7 +483,7 @@ export default function Queue() {
                       e.serviceDuration ||
                       durOf(services, e.service);
                     return (
-                      <div key={e.id} className="px-4 py-4 border-b border-brass/20 last:border-b-0">
+                      <div key={e.id} className="owner-queue-scheduled-row">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div>
                             <p className="text-xl font-semibold">
@@ -520,6 +523,8 @@ export default function Queue() {
       {ask && (
         <Modal
           title={`${ask.a === "No Show" ? "Mark as no-show" : ask.a === "Skip" ? "Move customer to end?" : ask.a} #${ask.e.token}?`}
+          subtitle="Review the queue policy before confirming this change."
+          size="compact"
           onClose={() => setAsk(null)}
           actions={
             <button className="btn !bg-rose" onClick={confirm}>
@@ -545,6 +550,8 @@ export default function Queue() {
       {declining && (
         <Modal
           title="Payment not received?"
+          subtitle="Confirm only after checking the payment status."
+          size="compact"
           onClose={() => setDeclining(null)}
           actions={
             <button
@@ -572,6 +579,8 @@ export default function Queue() {
       {msg && (
         <Modal
           title="Contact customer"
+          subtitle="Send a private queue update to the booking recipient."
+          size="standard"
           onClose={() => setMsg(null)}
           actions={
             <button className="btn" disabled={sending} onClick={send}>
@@ -595,6 +604,6 @@ export default function Queue() {
           </p>
         </Modal>
       )}
-    </>
+    </div>
   );
 }

@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Eye, EyeOff } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  Scissors,
+  ShieldCheck,
+  Store,
+  UserRound,
+} from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { notifyError, notifySuccess } from "../../utils/toast";
 import {
@@ -341,27 +348,55 @@ export default function Auth({ mode }) {
   );
 
   return (
-    <div className="min-h-screen grid md:grid-cols-2">
-      <div className="hidden md:block bg-card relative">
+    <div className={`auth-shell auth-shell-${role}`}>
+      <aside className="auth-visual">
         <img
           src="https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1000&q=70"
-          className="absolute inset-0 w-full h-full object-cover opacity-50"
+          className="auth-visual-image"
           alt=""
         />
-        <Link
-          to="/"
-          className="relative font-serif text-3xl text-cream p-10 block"
-        >
-          Barber Queue
-        </Link>
-      </div>
+        <div className="auth-visual-shade" />
+        <div className="auth-visual-content">
+          <Link to="/" className="auth-brand">
+          <img
+            src="/assets/barber-queue-logo-inverse.svg"
+            alt="Barber Queue"
+            className="auth-brand-logo"
+          />
+          </Link>
+          <div className="auth-visual-copy">
+            <span className="auth-kicker">A better kind of grooming</span>
+            <p className="auth-visual-title">Your time.<br />Well spent.</p>
+            <p className="auth-visual-caption">
+              Thoughtful service, effortless booking, and a sharper way to visit your barber.
+            </p>
+          </div>
+          <span className="auth-visual-footer">GOOD GROOMING, ON YOUR SCHEDULE</span>
+        </div>
+      </aside>
 
-      <div className="flex items-center px-6 md:px-16 py-12">
-        <div className="w-full max-w-sm fade">
-          <h1 className="text-4xl mb-1">{titles[mode]}</h1>
+      <main className="auth-main">
+        <div className="auth-card fade">
+          <div className="auth-heading">
+            <span className="auth-kicker">{role === "admin" ? "Administration" : role === "owner" ? "For shop owners" : "Welcome to Barber Queue"}</span>
+            <h1>{titles[mode]}</h1>
+            <p className="auth-intro">
+              {mode === "create"
+                ? "Create an account to make every visit a little easier."
+                : mode === "forgot"
+                  ? "Enter your email and we’ll help you get back into your account."
+                  : mode === "reset"
+                    ? "Choose a new password to secure your account."
+                    : isAdmin
+                      ? "Sign in securely to manage the Barber Queue platform."
+                      : role === "owner"
+                        ? "Sign in to manage your shop and keep your business moving."
+                        : "Sign in to book your next visit and stay on top of your queue."}
+            </p>
+          </div>
 
           {(mode === "create" || role !== "customer") && (
-            <p className="label mb-6">{role} account</p>
+            <p className="auth-role-badge">{role} account</p>
           )}
 
           {mode === "reset" ? (
@@ -403,16 +438,16 @@ export default function Auth({ mode }) {
                 otpLoginForm
               ) : (
                 <>
-                  <div className="flex gap-2 mt-6">
+                  <div className="auth-tabs">
                     <button
                       type="button"
                       onClick={() => {
                         setLoginMethod("password");
                         setErr("");
                       }}
-                      className={`flex-1 py-2 border ${
+                      className={`auth-tab ${
                         loginMethod === "password"
-                          ? "bg-olive text-[#F4EDE3]"
+                          ? "is-active"
                           : ""
                       }`}
                     >
@@ -424,8 +459,8 @@ export default function Auth({ mode }) {
                         setLoginMethod("otp");
                         setErr("");
                       }}
-                      className={`flex-1 py-2 border ${
-                        loginMethod === "otp" ? "bg-olive text-[#F4EDE3]" : ""
+                      className={`auth-tab ${
+                        loginMethod === "otp" ? "is-active" : ""
                       }`}
                     >
                       OTP
@@ -507,45 +542,47 @@ export default function Auth({ mode }) {
           )}
 
           {mode === "signin" && (
-            <p className="mt-6 text-sm">
+            <nav className="auth-role-links" aria-label="Other sign-in options">
               {role === "owner" ? (
                 <>
-                  <Link className="underline" to="/sign-in">
+                  <Link to="/sign-in">
+                    <UserRound className="auth-link-icon" aria-hidden="true" />
                     Customer sign in
                   </Link>
-                  <span className="mx-2">·</span>
-                  <Link className="underline" to="/shop-sign-in">
+                  <Link to="/shop-sign-in">
+                    <Scissors className="auth-link-icon" aria-hidden="true" />
                     Shop / Co-Owner login
                   </Link>
                 </>
               ) : role === "admin" ? (
-                <Link className="underline" to="/sign-in">
+                <Link to="/sign-in">
+                  <UserRound className="auth-link-icon" aria-hidden="true" />
                   Customer sign in
                 </Link>
               ) : (
                 <>
-                  <Link className="underline" to="/sign-in?role=owner">
+                  <Link to="/sign-in?role=owner">
+                    <Store className="auth-link-icon" aria-hidden="true" />
                     Shop owner? Sign in here
                   </Link>
-                  <span className="mx-2">·</span>
-                  <Link className="underline" to="/sign-in?role=admin">
+                  <Link to="/sign-in?role=admin">
+                    <ShieldCheck className="auth-link-icon" aria-hidden="true" />
                     Admin
                   </Link>
-                  <span className="mx-2">·</span>
-                  <Link className="underline" to="/shop-sign-in">
+                  <Link to="/shop-sign-in">
+                    <Scissors className="auth-link-icon" aria-hidden="true" />
                     Shop / Co-Owner login
                   </Link>
                 </>
               )}
-            </p>
+            </nav>
           )}
 
-          <p className="mt-4 text-sm">
+          <p className="auth-account-prompt">
             {mode === "create" ? (
               <>
                 Have an account?{" "}
                 <Link
-                  className="underline"
                   to={`/sign-in${role !== "customer" ? `?role=${role}` : ""}`}
                 >
                   Sign in
@@ -554,14 +591,14 @@ export default function Auth({ mode }) {
             ) : (
               <>
                 New here?{" "}
-                <Link className="underline" to="/get-started">
+                <Link to="/get-started">
                   Create account
                 </Link>
               </>
             )}
           </p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

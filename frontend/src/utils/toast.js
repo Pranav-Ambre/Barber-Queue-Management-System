@@ -6,7 +6,7 @@ const baseOptions = {
   closeOnClick: true,
   pauseOnHover: true,
   draggable: true,
-  theme: "colored",
+  theme: "light",
 };
 
 export const notifySuccess = (message) =>

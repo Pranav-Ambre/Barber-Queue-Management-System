@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { MessageSquareWarning } from "lucide-react";
+import { CalendarDays, MessageSquareWarning, Scissors, Star, Store } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { Empty, Rating, Badge } from "../../components/common/ui";
 import { notifyError, notifySuccess } from "../../utils/toast";
@@ -13,8 +13,14 @@ export default function CustomerReviews() {
 
   if (!completedCustomerVisits.length) {
     return (
-      <div className="fade">
-        <h1 className="text-5xl mb-6">Reviews</h1>
+      <div className="fade customer-records-page">
+        <header className="customer-page-heading">
+          <div>
+            <p className="label">Share your experience</p>
+            <h1>Reviews</h1>
+            <p>Your feedback helps the local barber community grow.</p>
+          </div>
+        </header>
         <Empty
           title="No completed visits yet"
           text="Complete a service and you can review your visit here."
@@ -32,52 +38,78 @@ export default function CustomerReviews() {
     }));
 
   return (
-    <div className="fade">
-      <h1 className="text-5xl mb-2">Reviews</h1>
-      <p className="text-coffee/70 mb-8">
-        Share your experience after a completed visit.
-      </p>
-      <div className="space-y-5">
+    <div className="fade customer-records-page">
+      <header className="customer-page-heading">
+        <div>
+          <p className="label">Share your experience</p>
+          <h1>Reviews</h1>
+          <p>Share feedback after a completed visit.</p>
+        </div>
+      </header>
+      <div className="customer-review-grid">
         {completedCustomerVisits.map((visit) => {
           const existing = getExisting(visit);
           const draft = drafts[visit.entry.id] || { rating: 5, text: "" };
+          const reviewDate =
+            existing?.createdAt || existing?.updatedAt || visit.entry.completedAt;
           return (
-            <section key={visit.entry.id} className="border border-khaki p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="font-serif text-2xl">{visit.shop.name}</h2>
-                  <p className="text-sm text-coffee/70">
-                    {visit.service?.name || "Service"} with{" "}
-                    {visit.barber?.name || "Barber"}
-                  </p>
+            <section key={visit.entry.id} className="customer-review-card">
+              <div className="customer-review-heading">
+                <span className="customer-record-icon"><Store size={18} /></span>
+                <div className="customer-record-main">
+                  <h2>{visit.shop.name}</h2>
+                  <p><Scissors size={14} /> {visit.service?.name || "Service"}</p>
                 </div>
                 <Badge tone="ok">Completed</Badge>
               </div>
+              {reviewDate && (
+                <p className="customer-review-date">
+                  <CalendarDays size={14} />
+                  {new Date(reviewDate).toLocaleDateString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                </p>
+              )}
               {existing ? (
-                <div className="mt-5 border-t border-khaki pt-5">
+                <div className="customer-review-content">
                   {saved[visit.entry.id] && (
                     <p className="text-sm text-olive mb-3">
                       Review submitted successfully.
                     </p>
                   )}
                   <p className="label">Your review</p>
-                  <Rating v={existing.rating} />
-                  <p className="mt-2">{existing.text}</p>
+                  <div className="customer-review-rating">
+                    <Rating v={existing.rating} />
+                    <span aria-label={`${existing.rating} out of 5 stars`}>
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          size={15}
+                          fill={star <= existing.rating ? "currentColor" : "none"}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                  <p className="customer-review-text">{existing.text}</p>
                 </div>
               ) : (
-                <div className="mt-5 border-t border-khaki pt-5">
+                <div className="customer-review-content">
                   <p className="label">Rate your visit</p>
-                  <div className="flex gap-2 my-3">
+                  <div className="customer-review-input-stars" role="group" aria-label="Rate your visit">
                     {[1, 2, 3, 4, 5].map((n) => (
                       <button
                         type="button"
                         key={n}
+                        aria-label={`${n} star${n === 1 ? "" : "s"}`}
+                        aria-pressed={draft.rating === n}
                         onClick={() =>
                           updateDraft(visit.entry.id, { rating: n })
                         }
-                        className={`text-2xl ${n <= draft.rating ? "text-brass" : "text-khaki"}`}
+                        className={n <= draft.rating ? "is-selected" : ""}
                       >
-                        ★
+                        <Star size={24} fill={n <= draft.rating ? "currentColor" : "none"} />
                       </button>
                     ))}
                   </div>
@@ -90,7 +122,7 @@ export default function CustomerReviews() {
                       updateDraft(visit.entry.id, { text: e.target.value })
                     }
                   />
-                  <div className="flex flex-wrap gap-3 mt-3">
+                  <div className="customer-review-actions">
                     <button
                       className="btn"
                       disabled={submitting[visit.entry.id]}
@@ -129,7 +161,7 @@ export default function CustomerReviews() {
                         : "Submit review"}
                     </button>
                     <Link
-                      className="btn-ghost"
+                      className="btn-ghost customer-review-complaint-link"
                       to={`/app/complaints?shopId=${encodeURIComponent(visit.shop.id)}&queueId=${encodeURIComponent(visit.entry.id)}`}
                     >
                       <MessageSquareWarning size={16} />

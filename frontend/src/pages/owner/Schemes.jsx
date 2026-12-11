@@ -1,10 +1,30 @@
 import { useEffect, useState } from "react";
-import { ImagePlus, Pencil, Plus, Sparkles, X } from "lucide-react";
-import { PageHead, StatusBadge } from "../../components/common/ui";
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  Clock3,
+  Eye,
+  Gift,
+  ImagePlus,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Scissors,
+  Sparkles,
+  Tag,
+  Users,
+  X,
+} from "lucide-react";
+import { Modal, PageHead } from "../../components/common/ui";
 import SearchableServiceSelector from "../../components/common/SearchableServiceSelector";
+import useConfirmDialog from "../../components/common/useConfirmDialog";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
 import { ACCEPTED, MAX_MB, uploadImage } from "../../services/upload";
+import { notifyError, notifySuccess } from "../../utils/toast";
 
 const emptyForm = () => ({
   title: "", description: "", imageUrl: "", terms: "", offerType: "discount", newCustomerOnly: false, happyHourEnabled: false, happyHourStartTime: "", happyHourEndTime: "", happyHourDays: [], freeQuantity: 1, maxRewardCount: 1, rewardSelectionEnabled: true, requiredQuantities: {}, rewardServiceId: "", rewardServiceIds: [], discountType: "percentage", discountValue: "",
@@ -64,11 +84,44 @@ const validateOfferDates = (values, isNewOffer) => {
   return "";
 };
 
+const offerStatusLabel = (status) => ({
+  active: "Active",
+  scheduled: "Scheduled",
+  draft: "Draft",
+  expired: "Expired",
+  paused: "Paused",
+}[status] || "Draft");
+const offerStatusClass = (status) => ({
+  active: "is-active",
+  scheduled: "is-scheduled",
+  draft: "is-draft",
+  expired: "is-expired",
+  paused: "is-paused",
+}[status] || "is-draft");
+const offerDiscountLabel = (offer) => {
+  if (offer.offerType === "bogo") return "Buy services, get a free service";
+  const value = Number(offer.discountValue);
+  return offer.discountType === "percentage"
+    ? `${value || "—"}% off`
+    : `₹${Number.isFinite(value) ? value.toFixed(2) : "—"} off`;
+};
+const OFFER_FILTERS = [
+  ["all", "All"],
+  ["active", "Active"],
+  ["scheduled", "Scheduled"],
+  ["draft", "Draft"],
+  ["expired", "Expired"],
+];
+
 export default function Schemes() {
   const { currentShopId, shop, services, barbers, shopsLoading } = useOwner();
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -79,6 +132,7 @@ export default function Schemes() {
   const [minimumStartDateTime, setMinimumStartDateTime] = useState(() =>
     localInput(new Date()),
   );
+  const { confirm, dialog: confirmationDialog } = useConfirmDialog();
 
   useEffect(() => {
     let cancelled = false;
@@ -152,124 +206,547 @@ export default function Schemes() {
         : await api.post(`/schemes/manage/${currentShopId}`, body, { toastOnError: false });
       setRows((items) => [data.scheme, ...items.filter((item) => item.id !== data.scheme.id)]);
       setForm(null); setEditingId(null); setMessage("Offer saved.");
+      notifySuccess("Offer saved.");
     } catch (e) {
       setError(e.response?.data?.message || "Could not save this offer.");
+      notifyError(e.response?.data?.message || "Could not save this offer.");
     } finally { setSaving(false); }
   };
 
+  const changeStatus = async (scheme) => {
+    const status = scheme.storedStatus === "paused" ? "active" : "paused";
+    if (status === "paused") {
+      const confirmed = await confirm(
+        `Deactivate “${scheme.title}”? Customers will no longer be able to use this offer.`,
+        { title: "Deactivate this offer?", confirmLabel: "Deactivate offer" },
+      );
+      if (!confirmed) return;
+    }
+    try {
+      const { data } = await api.patch(`/schemes/manage/${currentShopId}/${scheme.id}`, {
+        ...scheme,
+        startsAt: toApiDate(localInput(scheme.startsAt)),
+        endsAt: toApiDate(localInput(scheme.endsAt)),
+        status,
+      }, { toastOnError: false });
+      setRows((items) => items.map((item) => item.id === scheme.id ? data.scheme : item));
+      notifySuccess(status === "paused" ? "Offer deactivated." : "Offer activated.");
+    } catch (e) {
+      const message = e.response?.data?.message || "Could not update offer status.";
+      setError(message);
+      notifyError(message);
+    }
+  };
+
+  const offerCounts = {
+    all: rows.length,
+    active: rows.filter((offer) => offer.status === "active").length,
+    scheduled: rows.filter((offer) => offer.status === "scheduled").length,
+    draft: rows.filter((offer) => offer.storedStatus === "draft").length,
+    expired: rows.filter((offer) => offer.status === "expired").length,
+  };
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleRows = rows.filter((offer) => {
+    const status = offer.status || offer.storedStatus || "draft";
+    if (statusFilter !== "all" && status !== statusFilter) return false;
+    if (typeFilter !== "all" && offer.offerType !== typeFilter) return false;
+    if (!normalizedQuery) return true;
+    const applicableServices = offer.allServices
+      ? "all shop services"
+      : (offer.serviceIds || []).map((id) => services.find((service) => String(service.id) === String(id))?.name || "").join(" ");
+    return [offer.title, offer.description, offer.promoCode, applicableServices]
+      .some((value) => String(value || "").toLocaleLowerCase().includes(normalizedQuery));
+  });
+
   if (shopsLoading) return <p className="text-soft">Loading shop…</p>;
   if (!currentShopId || !shop) return <p className="text-soft">Select a shop to manage its offers.</p>;
+
+  const statisticCards = [
+    { label: "Total offers", value: rows.length, icon: Tag },
+    { label: "Active offers", value: offerCounts.active, icon: Check },
+    { label: "Draft offers", value: offerCounts.draft, icon: Pencil },
+    { label: "Expired offers", value: offerCounts.expired, icon: Clock3 },
+  ];
+
+  const clearForm = () => {
+    setForm(null);
+    setEditingId(null);
+    setError("");
+    setDateError("");
+    setHappyHourError("");
+  };
+
   return (
-    <div>
-      <PageHead title="Schemes & Offers" sub={`Create and manage offers for ${shop.name}.`} action={
-        !form && <button className="btn flex items-center gap-2" onClick={() => beginEdit()}><Plus size={16} /> New offer</button>
-      } />
-      {message && <p className="border border-olive/30 bg-olive/10 p-3 mb-4 text-sm" role="status">{message}</p>}
-      {error && !form && <p className="border border-rose/30 bg-rose/10 p-3 mb-4 text-sm text-rose" role="alert">{error}</p>}
+    <div className="owner-schemes-page">
+      {confirmationDialog}
+      <PageHead
+        title="Schemes & Offers"
+        sub={`Create and manage customer offers for ${shop.name}.`}
+        action={!form && (
+          <button type="button" className="owner-schemes-create" onClick={() => beginEdit()}>
+            <Plus size={17} />
+            Create Offer
+          </button>
+        )}
+      />
 
-      {form && <form className="border border-khaki bg-card p-5 md:p-7 mb-8 space-y-5" onSubmit={save}>
-        <div className="flex justify-between items-center"><h2 className="font-serif text-3xl">{editingId ? "Edit offer" : "New offer"}</h2><button type="button" className="btn-ghost" onClick={() => { setForm(null); setError(""); }} aria-label="Close form"><X size={18} /></button></div>
-        {error && <p className="text-rose text-sm" role="alert">{error}</p>}
-        <div className="grid md:grid-cols-2 gap-4">
-          <label className="block"><span className="label">Offer title</span><input name="title" className="input mt-1" maxLength={120} required value={form.title} onChange={(e) => set("title", e.target.value)} /></label>
-          <label className="block"><span className="label">Status</span><select name="status" className="input mt-1" value={form.status} onChange={(e) => set("status", e.target.value)}><option value="draft">Draft</option><option value="active">Active / Scheduled</option><option value="paused">Inactive (paused)</option></select></label>
-        </div>
-        <label className="block"><span className="label">Description</span><textarea name="description" className="input mt-1 min-h-24" maxLength={2000} required value={form.description} onChange={(e) => set("description", e.target.value)} /></label>
-        <div className="grid md:grid-cols-2 gap-4 items-start">
-          <div>
-            <span className="label">Offer banner</span>
-            {form.imageUrl && <div className="mt-2 relative"><img src={form.imageUrl} alt="Offer preview" className="w-full max-h-52 object-cover border border-khaki" /><button type="button" className="absolute top-2 right-2 bg-card border border-khaki p-2 rounded" onClick={() => set("imageUrl", "")} aria-label="Remove offer image"><X size={16} /></button></div>}
-            <label className="btn-ghost mt-2 inline-flex items-center gap-2 cursor-pointer"><ImagePlus size={16} />{uploading ? "Uploading…" : form.imageUrl ? "Replace image" : "Upload image"}<input name="fileField" type="file" className="sr-only" accept={ACCEPTED.join(",")} onChange={chooseImage} disabled={uploading} /></label>
-            <p className="text-xs text-soft mt-1">JPG, PNG, or WebP · up to {MAX_MB} MB</p>
-          </div>
-          <div className="border border-khaki p-4"><p className="label">Offer preview</p>{form.imageUrl && <img src={form.imageUrl} alt="" className="w-full h-24 object-cover mt-2" />}<h3 className="font-serif text-2xl mt-2">{form.title || "Your offer title"}</h3><p className="text-sm mt-1">{form.description || "The offer description will appear here."}</p><p className="text-sm font-medium mt-2">{form.offerType === "bogo" ? (form.rewardSelectionEnabled ? `Buy qualifying paid services · Choose up to ${form.maxRewardCount} free reward(s)` : "Existing automatic reward") : `${form.discountValue || "—"}${form.discountType === "percentage" ? "% off" : " rupees off"}`}</p></div>
-        </div>
-        <div className="grid md:grid-cols-2 gap-4">
-          <label className="block"><span className="label">Offer type</span><select name="discount" className="input mt-1" value={form.offerType || "discount"} onChange={(e) => setForm((prev) => ({ ...prev, offerType: e.target.value, allServices: e.target.value === "bogo" ? false : prev.allServices }))}><option value="discount">Discount</option><option value="bogo">Buy services, get a free service</option></select></label>
-          {form.offerType === "bogo" ? <><label className="flex gap-2 text-sm"><input name="rewardSelectionEnabled" type="checkbox" checked={form.rewardSelectionEnabled} onChange={(e) => set("rewardSelectionEnabled", e.target.checked)} />Let customers choose the free rewards</label><label className="block"><span className="label">Maximum free rewards customer may select</span><input name="maxRewardCount" className="input mt-1" type="number" min="1" max="100" step="1" required value={form.maxRewardCount ?? 1} onChange={(e) => setForm((prev) => ({ ...prev, maxRewardCount: e.target.value, rewardSelectionEnabled: true }))} /><span className="text-xs text-soft">This cap is independent of the quantities of paid services.</span></label></> : <><label className="block"><span className="label">Discount type</span><select name="discountType" className="input mt-1" value={form.discountType} onChange={(e) => set("discountType", e.target.value)}><option value="percentage">Percentage (%)</option><option value="fixed">Fixed amount (₹)</option></select></label><label className="block"><span className="label">Discount value</span><input name="discountValue" className="input mt-1" type="number" min="0.01" max={form.discountType === "percentage" ? "100" : undefined} step="0.01" required value={form.discountValue} onChange={(e) => set("discountValue", e.target.value)} /></label></>}
-          <label className="block"><span className="label">Starts at</span><input name="startsAt" className="input mt-1" type="datetime-local" min={!editingId ? minimumStartDateTime : undefined} value={form.startsAt} onChange={(e) => setDate("startsAt", e.target.value)} /></label>
-          <label className="block"><span className="label">Ends at</span><input name="endsAt" className="input mt-1" type="datetime-local" min={!editingId ? minimumEndDateTime(form.startsAt, minimumStartDateTime) : undefined} value={form.endsAt} onChange={(e) => setDate("endsAt", e.target.value)} /></label>
-          <label className="flex items-start gap-2 text-sm md:col-span-2"><input name="newCustomerOnly" type="checkbox" checked={Boolean(form.newCustomerOnly)} onChange={(e) => set("newCustomerOnly", e.target.checked)} /><span><b>New customers only</b><span className="block text-xs text-soft">Available only before a customer’s first completed booking. A pending payment temporarily reserves this offer.</span></span></label>
-          <fieldset className="md:col-span-2 border border-khaki p-4 space-y-3">
-            <legend className="label px-1">Happy-Hour schedule</legend>
-            <label className="flex gap-2 text-sm"><input name="happyHourEnabled" type="checkbox" checked={Boolean(form.happyHourEnabled)} onChange={(e) => { set("happyHourEnabled", e.target.checked); setHappyHourError(""); }} />Limit this offer to a time window</label>
-            {form.happyHourEnabled && <>
-              <div className="grid sm:grid-cols-2 gap-4">
-                <label className="block"><span className="label">Start time</span><input name="happyHourStartTime" className="input mt-1" type="time" required value={form.happyHourStartTime} onChange={(e) => { set("happyHourStartTime", e.target.value); setHappyHourError(""); }} /></label>
-                <label className="block"><span className="label">End time (exclusive)</span><input name="happyHourEndTime" className="input mt-1" type="time" required value={form.happyHourEndTime} onChange={(e) => { set("happyHourEndTime", e.target.value); setHappyHourError(""); }} /></label>
-              </div>
-              <fieldset><legend className="label mb-2">Applicable days <span className="text-xs text-soft normal-case">(leave all unchecked for every day)</span></legend><div className="flex flex-wrap gap-x-4 gap-y-2">{WEEKDAYS.map((day) => <label key={day.id} className="flex gap-2 text-sm"><input name="id" type="checkbox" checked={(form.happyHourDays || []).includes(day.id)} onChange={() => setForm((prev) => ({ ...prev, happyHourDays: prev.happyHourDays.includes(day.id) ? prev.happyHourDays.filter((item) => item !== day.id) : [...prev.happyHourDays, day.id] }))} />{day.label}</label>)}</div></fieldset>
-              <p className="text-xs text-soft">Uses shop local time (Asia/Kolkata). For overnight windows, selected days apply to the day the window starts; the end time is not included.</p>
-            </>}
-            {happyHourError && <p className="text-sm text-rose" role="alert">{happyHourError}</p>}
-          </fieldset>
-          {dateError && <p className="text-rose text-sm md:col-span-2" role="alert">{dateError}</p>}
-        </div>
-        <fieldset className="space-y-3">
-          <legend className="label mb-2">
-            {form.offerType === "bogo" ? "Required paid services" : "Applicable services"}
-          </legend>
-          {form.offerType !== "bogo" && (
-            <label className="flex gap-2 text-sm">
-              <input name="allServices" type="checkbox" checked={form.allServices} onChange={(e) => set("allServices", e.target.checked)} />
-              All shop services
-            </label>
-          )}
-          {(form.offerType === "bogo" || !form.allServices) && (
-            <SearchableServiceSelector
-              services={services}
-              selectedIds={form.serviceIds}
-              label={form.offerType === "bogo" ? "Search required paid services" : "Search applicable services"}
-              placeholder="Search or select a service..."
-              onSelect={(service) => toggleId("serviceIds", String(service.id))}
-              onRemove={(service) => toggleId("serviceIds", String(service.id))}
-              selectedContent={(service) => <>
-                <b>{service.name}</b> · ₹{Number(service.price).toFixed(2)}
-                {form.offerType === "bogo" && <label className="ml-2">Required qty <input name="id"
-                  aria-label={`Required quantity for ${service.name}`}
-                  className="input inline-block w-20 !py-1" type="number" min="1" max="20" step="1"
-                  value={form.requiredQuantities?.[String(service.id)] ?? 1}
-                  onChange={(event) => set("requiredQuantities", { ...form.requiredQuantities, [String(service.id)]: event.target.value })}
-                  onClick={(event) => event.stopPropagation()} />
-                </label>}
-              </>}
-            />
-          )}
-          {form.offerType === "bogo" && (
-            <div className="space-y-2">
-              <p className="label">Free reward choices</p>
-              <SearchableServiceSelector
-                services={services.filter((service) => !form.serviceIds.includes(String(service.id)))}
-                selectedIds={form.rewardServiceIds}
-                label="Search free reward services"
-                placeholder="Search or select a service..."
-                onSelect={(service) => setForm((prev) => {
-                  const sid = String(service.id);
-                  if (prev.serviceIds.includes(sid)) return prev;
-                  const rewardServiceIds = [...prev.rewardServiceIds, sid];
-                  return { ...prev, rewardServiceIds, rewardServiceId: rewardServiceIds[0] || "", rewardSelectionEnabled: true };
-                })}
-                onRemove={(service) => setForm((prev) => {
-                  const rewardServiceIds = prev.rewardServiceIds.filter((item) => item !== String(service.id));
-                  return { ...prev, rewardServiceIds, rewardServiceId: rewardServiceIds[0] || "", rewardSelectionEnabled: true };
-                })}
-              />
+      {message && !form && <p className="owner-schemes-notice" role="status">{message}</p>}
+      {error && !form && <p className="owner-schemes-error" role="alert">{error}</p>}
+
+      {form ? (
+        <form className="owner-schemes-editor" onSubmit={save}>
+          <div className="owner-schemes-editor-heading">
+            <div>
+              <p className="owner-schemes-eyebrow">{editingId ? "Offer workspace" : "New campaign"}</p>
+              <h2>{editingId ? "Edit offer" : "Create an offer"}</h2>
+              <p>Set the offer details, audience and timing. Your changes stay in this form until saved.</p>
             </div>
-          )}
-        </fieldset>
-        <fieldset className="space-y-3"><legend className="label mb-2">Barber restrictions</legend><label className="flex gap-2 text-sm"><input name="allBarbers" type="checkbox" checked={form.allBarbers} onChange={(e) => set("allBarbers", e.target.checked)} />All barbers</label>{!form.allBarbers && <div className="grid sm:grid-cols-2 gap-2">{barbers.map((barber) => <label key={barber.id} className="flex gap-2 text-sm border border-khaki p-2"><input name="id" type="checkbox" checked={form.barberIds.includes(String(barber.id))} onChange={() => toggleId("barberIds", String(barber.id))} />{barber.name}</label>)}</div>}</fieldset>
-        <div className="grid md:grid-cols-2 gap-4">
-          <label className="block"><span className="label">Minimum booking amount (₹)</span><input name="minimumAmount" max="100000" className="input mt-1" type="number" min="0" step="0.01" value={form.minimumAmount} onChange={(e) => set("minimumAmount", e.target.value)} /></label>
-          <label className="block"><span className="label">Maximum discount (₹, optional)</span><input name="maximumDiscount" max="100000" className="input mt-1" type="number" min="0" step="0.01" value={form.maximumDiscount} onChange={(e) => set("maximumDiscount", e.target.value)} /></label>
-          <label className="block"><span className="label">Total uses limit (optional)</span><input name="usageLimit" max="1000000" className="input mt-1" type="number" min="1" step="1" value={form.usageLimit} onChange={(e) => set("usageLimit", e.target.value)} /></label>
-          <label className="block"><span className="label">Uses per customer (optional)</span><input name="perCustomerLimit" max="1000" className="input mt-1" type="number" min="1" step="1" value={form.perCustomerLimit} onChange={(e) => set("perCustomerLimit", e.target.value)} /></label>
-          <label className="block md:col-span-2"><span className="label">Promo code (optional)</span><input name="leaveEmptyToApplyAutomaticallyWhenEligible" className="input mt-1 uppercase" maxLength={32} value={form.promoCode} onChange={(e) => set("promoCode", e.target.value.toUpperCase())} placeholder="Leave empty to apply automatically when eligible" /></label>
-          <label className="block md:col-span-2"><span className="label">Terms and conditions (optional)</span><textarea name="terms" className="input mt-1 min-h-20" maxLength={4000} value={form.terms} onChange={(e) => set("terms", e.target.value)} /></label>
-        </div>
-        <div className="flex flex-wrap gap-3"><button className="btn" disabled={saving || uploading}>{saving ? "Saving…" : editingId ? "Save changes" : "Save offer"}</button><button type="button" className="btn-ghost" disabled={saving} onClick={() => { setForm(null); setError(""); }}>Cancel</button></div>
-      </form>}
+            <button type="button" className="owner-schemes-close" onClick={clearForm} aria-label="Close editor">
+              <X size={19} />
+            </button>
+          </div>
 
-      {loading ? <p className="text-soft py-8">Loading offers…</p> : rows.length === 0 ? <div className="border border-dashed border-khaki p-10 text-center rounded-md"><Sparkles className="mx-auto mb-3 text-brass" /><h2 className="font-serif text-2xl">No offers yet</h2><p className="text-soft mt-1">Create a scheme to share an offer with your customers.</p></div> : <div className="grid md:grid-cols-2 gap-4">{rows.map((scheme) => <article key={scheme.id} className="border border-khaki bg-card rounded-md overflow-hidden">{scheme.imageUrl && <img src={scheme.imageUrl} alt="" className="w-full h-40 object-cover" />}<div className="p-5"><div className="flex justify-between gap-3"><h2 className="font-serif text-2xl">{scheme.title}</h2><StatusBadge s={scheme.status[0].toUpperCase() + scheme.status.slice(1)} /></div><p className="text-sm mt-2">{scheme.description}</p>{scheme.newCustomerOnly && <p className="text-xs text-olive mt-1">New customers only · requires no completed booking</p>}{scheme.happyHourEnabled && <p className="text-xs text-brass mt-1">{happyHourLabel(scheme)}</p>}<p className="font-medium mt-3">{scheme.offerType === "bogo" ? `Buy ${scheme.serviceIds.map((serviceId) => `${scheme.requiredQuantities?.[serviceId] || 1} × ${services.find((service) => String(service.id) === String(serviceId))?.name || "service"}`).join(" + ")} · ${scheme.rewardSelectionEnabled ? `Choose up to ${scheme.maxRewardCount || 1} free reward(s)` : "Existing automatic reward"}` : scheme.discountType === "percentage" ? `${scheme.discountValue}% off` : `₹${scheme.discountValue.toFixed(2)} off`}{scheme.promoCode && ` · Code ${scheme.promoCode}`}</p>{scheme.offerType === "bogo" && <p className="text-sm">Rewards: {(scheme.rewardServiceIds?.length ? scheme.rewardServiceIds : [scheme.rewardServiceId]).map((rewardId) => services.find((service) => String(service.id) === String(rewardId))?.name || "service").join(", ")}</p>}<p className="text-xs text-soft mt-2">{dateLabel(scheme.startsAt)} – {dateLabel(scheme.endsAt)}</p><p className="text-xs text-soft mt-1">{scheme.allServices ? "All services" : `${scheme.serviceIds.length} selected services`} · {scheme.allBarbers ? "All barbers" : `${scheme.barberIds.length} selected barbers`}</p><div className="flex gap-2 mt-4"><button className="btn-ghost flex items-center gap-2" onClick={() => beginEdit(scheme)}><Pencil size={14} /> Edit</button>{scheme.storedStatus !== "draft" && <button className="btn-ghost" onClick={async () => { const status = scheme.storedStatus === "paused" ? "active" : "paused"; try { const { data } = await api.patch(`/schemes/manage/${currentShopId}/${scheme.id}`, { ...scheme, startsAt: toApiDate(localInput(scheme.startsAt)), endsAt: toApiDate(localInput(scheme.endsAt)), status }, { toastOnError: false }); setRows((items) => items.map((item) => item.id === scheme.id ? data.scheme : item)); } catch (e) { setError(e.response?.data?.message || "Could not update offer status."); } }}>{scheme.storedStatus === "paused" ? "Reactivate" : "Pause"}</button>}</div></div></article>)}</div>}
+          {error && <p className="owner-schemes-error" role="alert">{error}</p>}
+
+          <div className="owner-schemes-editor-grid">
+            <div className="owner-schemes-sections">
+              <details className="owner-schemes-section" open>
+                <summary>
+                  <span className="owner-schemes-section-number">01</span>
+                  <span><strong>Basic information</strong><small>Give your offer a name and a clear identity.</small></span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <div className="owner-schemes-section-content">
+                  <div className="owner-schemes-field-grid">
+                    <label className="owner-schemes-field">
+                      <span>Offer title</span>
+                      <input className="input" maxLength={120} required value={form.title} onChange={(event) => set("title", event.target.value)} placeholder="e.g. The Weekend Refresh" />
+                    </label>
+                    <label className="owner-schemes-field">
+                      <span>Offer type</span>
+                      <select className="input" value={form.offerType || "discount"} onChange={(event) => setForm((previous) => ({ ...previous, offerType: event.target.value, allServices: event.target.value === "bogo" ? false : previous.allServices }))}>
+                        <option value="discount">Discount</option>
+                        <option value="bogo">Buy services, get a free service</option>
+                      </select>
+                    </label>
+                    <label className="owner-schemes-field">
+                      <span>Status</span>
+                      <select className="input" value={form.status} onChange={(event) => set("status", event.target.value)}>
+                        <option value="draft">Draft</option>
+                        <option value="active">Active / Scheduled</option>
+                        <option value="paused">Inactive (paused)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="owner-schemes-field">
+                    <span>Description</span>
+                    <textarea className="input min-h-24" maxLength={2000} required value={form.description} onChange={(event) => set("description", event.target.value)} placeholder="Describe what customers get and what makes this offer special." />
+                  </label>
+                  <div className="owner-schemes-image-field">
+                    <div>
+                      <p className="owner-schemes-field-label">Offer image</p>
+                      <p className="owner-schemes-help">Use a JPG, PNG or WebP image up to {MAX_MB} MB.</p>
+                    </div>
+                    <label className="owner-schemes-upload">
+                      <ImagePlus size={16} />
+                      {uploading ? "Uploading…" : form.imageUrl ? "Replace image" : "Upload image"}
+                      <input type="file" className="sr-only" accept={ACCEPTED.join(",")} onChange={chooseImage} disabled={uploading} />
+                    </label>
+                    {form.imageUrl && (
+                      <div className="owner-schemes-image-thumb">
+                        <img src={form.imageUrl} alt="Selected offer artwork" />
+                        <button type="button" onClick={() => set("imageUrl", "")} aria-label="Remove offer image"><X size={15} /></button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </details>
+
+              <details className="owner-schemes-section">
+                <summary>
+                  <span className="owner-schemes-section-number">02</span>
+                  <span><strong>Discount & eligibility</strong><small>Choose the benefit and who can use it.</small></span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <div className="owner-schemes-section-content">
+                  {form.offerType === "bogo" ? (
+                    <div className="owner-schemes-field-grid">
+                      <label className="owner-schemes-field">
+                        <span>Maximum free rewards</span>
+                        <input className="input" type="number" min="1" max="100" step="1" required value={form.maxRewardCount ?? 1} onChange={(event) => setForm((previous) => ({ ...previous, maxRewardCount: event.target.value, rewardSelectionEnabled: true }))} />
+                        <small className="owner-schemes-help">Maximum rewards a customer may select.</small>
+                      </label>
+                      <label className="owner-schemes-check">
+                        <input type="checkbox" checked={form.rewardSelectionEnabled} onChange={(event) => set("rewardSelectionEnabled", event.target.checked)} />
+                        <span><strong>Let customers choose their free rewards</strong><small>Otherwise the reward is applied automatically.</small></span>
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="owner-schemes-field-grid">
+                      <label className="owner-schemes-field">
+                        <span>Discount type</span>
+                        <select className="input" value={form.discountType} onChange={(event) => set("discountType", event.target.value)}>
+                          <option value="percentage">Percentage (%)</option>
+                          <option value="fixed">Fixed amount (₹)</option>
+                        </select>
+                      </label>
+                      <label className="owner-schemes-field">
+                        <span>Discount value</span>
+                        <input className="input" type="number" min="0.01" max={form.discountType === "percentage" ? "100" : undefined} step="0.01" required value={form.discountValue} onChange={(event) => set("discountValue", event.target.value)} placeholder={form.discountType === "percentage" ? "e.g. 15" : "e.g. 100"} />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="owner-schemes-field-grid">
+                    <label className="owner-schemes-field">
+                      <span>Minimum booking amount (₹)</span>
+                      <input className="input" type="number" min="0" step="0.01" value={form.minimumAmount} onChange={(event) => set("minimumAmount", event.target.value)} placeholder="0" />
+                    </label>
+                    <label className="owner-schemes-field">
+                      <span>Maximum discount (₹, optional)</span>
+                      <input className="input" type="number" min="0" step="0.01" value={form.maximumDiscount} onChange={(event) => set("maximumDiscount", event.target.value)} placeholder="No maximum" />
+                    </label>
+                  </div>
+
+                  <fieldset className="owner-schemes-option-group">
+                    <legend>{form.offerType === "bogo" ? "Required paid services" : "Applicable services"}</legend>
+                    {form.offerType !== "bogo" && (
+                      <label className="owner-schemes-check owner-schemes-check-inline">
+                        <input type="checkbox" checked={form.allServices} onChange={(event) => set("allServices", event.target.checked)} />
+                        <span><strong>All shop services</strong><small>Apply this offer to every service.</small></span>
+                      </label>
+                    )}
+                    {(form.offerType === "bogo" || !form.allServices) && (
+                      <SearchableServiceSelector
+                        services={services}
+                        selectedIds={form.serviceIds}
+                        label={form.offerType === "bogo" ? "Required paid services" : "Select services"}
+                        placeholder="Search services by name…"
+                        onSelect={(service) => toggleId("serviceIds", String(service.id))}
+                        onRemove={(service) => toggleId("serviceIds", String(service.id))}
+                        selectedContent={(service) => (
+                          <>
+                            <b>{service.name}</b> · ₹{Number(service.price).toFixed(2)}
+                            {form.offerType === "bogo" && (
+                              <label className="ml-2">Required qty <input
+                                aria-label={`Required quantity for ${service.name}`}
+                                className="input inline-block w-20 !py-1"
+                                type="number"
+                                min="1"
+                                max="20"
+                                step="1"
+                                value={form.requiredQuantities?.[String(service.id)] ?? 1}
+                                onChange={(event) => set("requiredQuantities", { ...form.requiredQuantities, [String(service.id)]: event.target.value })}
+                                onClick={(event) => event.stopPropagation()}
+                              /></label>
+                            )}
+                          </>
+                        )}
+                      />
+                    )}
+                  </fieldset>
+
+                  {form.offerType === "bogo" && (
+                    <div className="owner-schemes-option-group">
+                      <p className="owner-schemes-field-label">Free reward choices</p>
+                      <SearchableServiceSelector
+                        services={services.filter((service) => !form.serviceIds.includes(String(service.id)))}
+                        selectedIds={form.rewardServiceIds}
+                        label="Select reward services"
+                        placeholder="Search free reward services…"
+                        onSelect={(service) => setForm((previous) => {
+                          const id = String(service.id);
+                          if (previous.serviceIds.includes(id)) return previous;
+                          const rewardServiceIds = [...previous.rewardServiceIds, id];
+                          return { ...previous, rewardServiceIds, rewardServiceId: rewardServiceIds[0] || "", rewardSelectionEnabled: true };
+                        })}
+                        onRemove={(service) => setForm((previous) => {
+                          const rewardServiceIds = previous.rewardServiceIds.filter((id) => id !== String(service.id));
+                          return { ...previous, rewardServiceIds, rewardServiceId: rewardServiceIds[0] || "", rewardSelectionEnabled: true };
+                        })}
+                      />
+                    </div>
+                  )}
+
+                  <fieldset className="owner-schemes-option-group">
+                    <legend>Barber restrictions</legend>
+                    <label className="owner-schemes-check owner-schemes-check-inline">
+                      <input type="checkbox" checked={form.allBarbers} onChange={(event) => set("allBarbers", event.target.checked)} />
+                      <span><strong>All barbers</strong><small>Allow any barber at this shop.</small></span>
+                    </label>
+                    {!form.allBarbers && (
+                      <div className="owner-schemes-choice-grid">
+                        {barbers.map((barber) => (
+                          <label key={barber.id} className="owner-schemes-choice">
+                            <input type="checkbox" checked={form.barberIds.includes(String(barber.id))} onChange={() => toggleId("barberIds", String(barber.id))} />
+                            <span>{barber.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </fieldset>
+
+                  <label className="owner-schemes-check">
+                    <input type="checkbox" checked={Boolean(form.newCustomerOnly)} onChange={(event) => set("newCustomerOnly", event.target.checked)} />
+                    <span><strong>New customers only</strong><small>Only before a customer’s first completed booking. A pending payment temporarily reserves this offer.</small></span>
+                  </label>
+                </div>
+              </details>
+
+              <details className="owner-schemes-section">
+                <summary>
+                  <span className="owner-schemes-section-number">03</span>
+                  <span><strong>Schedule & validity</strong><small>Set the offer window and optional happy hours.</small></span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <div className="owner-schemes-section-content">
+                  <div className="owner-schemes-field-grid">
+                    <label className="owner-schemes-field">
+                      <span>Starts at</span>
+                      <input className="input" type="datetime-local" value={form.startsAt} onChange={(event) => setDate("startsAt", event.target.value)} />
+                    </label>
+                    <label className="owner-schemes-field">
+                      <span>Ends at</span>
+                      <input className="input" type="datetime-local" value={form.endsAt} onChange={(event) => setDate("endsAt", event.target.value)} />
+                    </label>
+                  </div>
+                  {dateError && <p className="owner-schemes-error" role="alert">{dateError}</p>}
+                  <fieldset className="owner-schemes-option-group">
+                    <legend>Happy-hour schedule</legend>
+                    <label className="owner-schemes-check owner-schemes-check-inline">
+                      <input type="checkbox" checked={Boolean(form.happyHourEnabled)} onChange={(event) => { set("happyHourEnabled", event.target.checked); setHappyHourError(""); }} />
+                      <span><strong>Limit this offer to a time window</strong><small>Uses the shop's local time (Asia/Kolkata).</small></span>
+                    </label>
+                    {form.happyHourEnabled && (
+                      <>
+                        <div className="owner-schemes-field-grid">
+                          <label className="owner-schemes-field">
+                            <span>Start time</span>
+                            <input className="input" type="time" required value={form.happyHourStartTime} onChange={(event) => { set("happyHourStartTime", event.target.value); setHappyHourError(""); }} />
+                          </label>
+                          <label className="owner-schemes-field">
+                            <span>End time (exclusive)</span>
+                            <input className="input" type="time" required value={form.happyHourEndTime} onChange={(event) => { set("happyHourEndTime", event.target.value); setHappyHourError(""); }} />
+                          </label>
+                        </div>
+                        <fieldset className="owner-schemes-days">
+                          <legend>Applicable days <small>Leave all unchecked for every day.</small></legend>
+                          <div>
+                            {WEEKDAYS.map((day) => (
+                              <label key={day.id}>
+                                <input type="checkbox" checked={(form.happyHourDays || []).includes(day.id)} onChange={() => setForm((previous) => ({ ...previous, happyHourDays: previous.happyHourDays.includes(day.id) ? previous.happyHourDays.filter((item) => item !== day.id) : [...previous.happyHourDays, day.id] }))} />
+                                {day.label.slice(0, 3)}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <p className="owner-schemes-help">For overnight windows, selected days apply to the day the window starts; the end time is not included.</p>
+                      </>
+                    )}
+                    {happyHourError && <p className="owner-schemes-error" role="alert">{happyHourError}</p>}
+                  </fieldset>
+                </div>
+              </details>
+
+              <details className="owner-schemes-section">
+                <summary>
+                  <span className="owner-schemes-section-number">04</span>
+                  <span><strong>Usage limits & terms</strong><small>Keep usage controlled and expectations clear.</small></span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <div className="owner-schemes-section-content">
+                  <div className="owner-schemes-field-grid">
+                    <label className="owner-schemes-field">
+                      <span>Total usage limit <small>Optional</small></span>
+                      <input className="input" type="number" min="1" step="1" value={form.usageLimit} onChange={(event) => set("usageLimit", event.target.value)} placeholder="Unlimited" />
+                    </label>
+                    <label className="owner-schemes-field">
+                      <span>Uses per customer <small>Optional</small></span>
+                      <input className="input" type="number" min="1" step="1" value={form.perCustomerLimit} onChange={(event) => set("perCustomerLimit", event.target.value)} placeholder="Unlimited" />
+                    </label>
+                  </div>
+                  <label className="owner-schemes-field">
+                    <span>Promo code <small>Optional</small></span>
+                    <input className="input uppercase" maxLength={32} value={form.promoCode} onChange={(event) => set("promoCode", event.target.value.toUpperCase())} placeholder="Leave blank to apply automatically when eligible" />
+                  </label>
+                  <label className="owner-schemes-field">
+                    <span>Terms and conditions <small>Optional</small></span>
+                    <textarea className="input min-h-24" maxLength={4000} value={form.terms} onChange={(event) => set("terms", event.target.value)} placeholder="Add any conditions customers should know about." />
+                  </label>
+                </div>
+              </details>
+
+              <div className="owner-schemes-form-actions">
+                <button className="owner-schemes-create" disabled={saving || uploading}>
+                  {saving ? "Saving…" : editingId ? "Save changes" : "Save offer"}
+                </button>
+                <button type="button" className="owner-schemes-cancel" disabled={saving} onClick={clearForm}>Cancel</button>
+              </div>
+            </div>
+
+            <aside className="owner-schemes-preview">
+              <div className="owner-schemes-preview-heading">
+                <span>Live preview</span>
+                <span>Customer view</span>
+              </div>
+              <article className="owner-schemes-preview-card">
+                {form.imageUrl ? (
+                  <img className="owner-schemes-preview-image" src={form.imageUrl} alt="" />
+                ) : (
+                  <div className="owner-schemes-preview-placeholder"><Gift size={27} /><span>BARBER QUEUE · OFFER</span></div>
+                )}
+                <div className="owner-schemes-preview-body">
+                  <div className="owner-schemes-preview-badges">
+                    <span className={`owner-schemes-status ${offerStatusClass(form.status)}`}>{offerStatusLabel(form.status)}</span>
+                    <span className="owner-schemes-discount">{offerDiscountLabel(form)}</span>
+                  </div>
+                  <h3>{form.title || "Your offer title"}</h3>
+                  <p>{form.description || "Your offer description will appear here for customers."}</p>
+                  <div className="owner-schemes-preview-meta">
+                    <span><CalendarDays size={14} />{form.startsAt ? dateLabel(form.startsAt) : "Start date not set"}</span>
+                    <span><Tag size={14} />{form.promoCode || "Automatic when eligible"}</span>
+                  </div>
+                  {form.happyHourEnabled && <p className="owner-schemes-preview-happy"><Clock3 size={14} />{happyHourLabel(form)}</p>}
+                </div>
+              </article>
+              <p className="owner-schemes-preview-note">Preview updates as you edit. Final availability follows your offer rules.</p>
+            </aside>
+          </div>
+        </form>
+      ) : (
+        <>
+          <section className="owner-schemes-stats" aria-label="Offer statistics">
+            {statisticCards.map(({ label, value, icon: Icon }) => (
+              <article key={label}>
+                <span className="owner-schemes-stat-icon"><Icon size={17} /></span>
+                <div><p>{label}</p><strong>{value.toLocaleString("en-IN")}</strong></div>
+              </article>
+            ))}
+          </section>
+
+          <section className="owner-schemes-toolbar" aria-label="Filter offers">
+            <div className="owner-schemes-filter-tabs" role="group" aria-label="Offer status">
+              {OFFER_FILTERS.map(([value, label]) => (
+                <button type="button" key={value} className={statusFilter === value ? "is-selected" : ""} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>
+                  {label}<span>{offerCounts[value]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="owner-schemes-filter-controls">
+              <label className="owner-schemes-search">
+                <Search size={17} aria-hidden="true" />
+                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search offers…" aria-label="Search offers" />
+              </label>
+              <label className="owner-schemes-type-filter">
+                <span className="sr-only">Filter by offer type</span>
+                <select className="input" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+                  <option value="all">All offer types</option>
+                  <option value="discount">Discounts</option>
+                  <option value="bogo">Buy one, get one</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          {loading ? (
+            <div className="owner-schemes-loading">Loading your offers…</div>
+          ) : rows.length === 0 ? (
+            <div className="owner-schemes-empty">
+              <span><Sparkles size={24} /></span>
+              <h2>Your offer collection starts here</h2>
+              <p>Create a campaign to give customers another reason to visit.</p>
+              <button type="button" className="owner-schemes-create" onClick={() => beginEdit()}><Plus size={16} />Create your first offer</button>
+            </div>
+          ) : visibleRows.length === 0 ? (
+            <div className="owner-schemes-empty">
+              <span><Search size={22} /></span>
+              <h2>No offers match these filters</h2>
+              <p>Try a different search or clear the selected filters.</p>
+              <button type="button" className="owner-schemes-cancel" onClick={() => { setQuery(""); setStatusFilter("all"); setTypeFilter("all"); }}>Clear filters</button>
+            </div>
+          ) : (
+            <section className="owner-schemes-list" aria-label="Offers">
+              {visibleRows.map((scheme) => {
+                const status = scheme.status || scheme.storedStatus || "draft";
+                const applicableServices = scheme.allServices
+                  ? "All shop services"
+                  : (scheme.serviceIds || []).map((id) => services.find((service) => String(service.id) === String(id))?.name || "Unavailable service").join(", ");
+                const applicableBarbers = scheme.allBarbers
+                  ? "All barbers"
+                  : (scheme.barberIds || []).map((id) => barbers.find((barber) => String(barber.id) === String(id))?.name || "Unavailable barber").join(", ");
+                return (
+                  <article key={scheme.id} className="owner-schemes-offer-card">
+                    <div className="owner-schemes-offer-art">
+                      {scheme.imageUrl ? <img src={scheme.imageUrl} alt="" /> : <div><Gift size={25} /><span>BARBER QUEUE</span></div>}
+                      <span className="owner-schemes-discount">{offerDiscountLabel(scheme)}</span>
+                    </div>
+                    <div className="owner-schemes-offer-content">
+                      <div className="owner-schemes-offer-heading">
+                        <div>
+                          <p className="owner-schemes-eyebrow">{scheme.offerType === "bogo" ? "Service reward" : "Shop offer"}</p>
+                          <h2>{scheme.title}</h2>
+                        </div>
+                        <span className={`owner-schemes-status ${offerStatusClass(status)}`}>{offerStatusLabel(status)}</span>
+                      </div>
+                      <p className="owner-schemes-offer-description">{scheme.description}</p>
+                      <div className="owner-schemes-offer-meta">
+                        <span><CalendarDays size={14} />{dateLabel(scheme.startsAt)} – {dateLabel(scheme.endsAt)}</span>
+                        <span><Scissors size={14} />{applicableServices}</span>
+                        <span><Users size={14} />{applicableBarbers}</span>
+                        {scheme.promoCode && <span><Tag size={14} />Code: {scheme.promoCode}</span>}
+                        {scheme.happyHourEnabled && <span><Clock3 size={14} />{happyHourLabel(scheme)}</span>}
+                        {scheme.newCustomerOnly && <span><Sparkles size={14} />New customers only</span>}
+                      </div>
+                      <div className="owner-schemes-offer-actions">
+                        <button type="button" className="owner-schemes-action-primary" onClick={() => beginEdit(scheme)}><Pencil size={15} />Edit</button>
+                        <button type="button" className="owner-schemes-action" onClick={() => setViewing(scheme)}><Eye size={15} />View</button>
+                        {scheme.storedStatus !== "draft" && (
+                          <button type="button" className="owner-schemes-action" onClick={() => changeStatus(scheme)}>
+                            {scheme.storedStatus === "paused" ? <Play size={15} /> : <Pause size={15} />}
+                            {scheme.storedStatus === "paused" ? "Activate" : "Deactivate"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+        </>
+      )}
+
+      {viewing && (
+        <Modal title={viewing.title} subtitle="Offer details and eligibility" size="large" onClose={() => setViewing(null)}>
+          <div className="owner-schemes-view">
+            {viewing.imageUrl && <img src={viewing.imageUrl} alt={`${viewing.title} offer`} />}
+            <div className="owner-schemes-preview-badges">
+              <span className={`owner-schemes-status ${offerStatusClass(viewing.status || viewing.storedStatus)}`}>{offerStatusLabel(viewing.status || viewing.storedStatus)}</span>
+              <span className="owner-schemes-discount">{offerDiscountLabel(viewing)}</span>
+            </div>
+            <p>{viewing.description}</p>
+            <dl>
+              <div><dt>Validity</dt><dd>{dateLabel(viewing.startsAt)} – {dateLabel(viewing.endsAt)}</dd></div>
+              <div><dt>Services</dt><dd>{viewing.allServices ? "All shop services" : (viewing.serviceIds || []).map((id) => services.find((service) => String(service.id) === String(id))?.name || "Unavailable service").join(", ")}</dd></div>
+              {viewing.offerType === "bogo" && (
+                <>
+                  <div><dt>Required quantities</dt><dd>{(viewing.serviceIds || []).map((id) => `${viewing.requiredQuantities?.[id] || 1} × ${services.find((service) => String(service.id) === String(id))?.name || "Unavailable service"}`).join(", ")}</dd></div>
+                  <div><dt>Free reward choices</dt><dd>{(viewing.rewardServiceIds?.length ? viewing.rewardServiceIds : viewing.rewardServiceId ? [viewing.rewardServiceId] : []).map((id) => services.find((service) => String(service.id) === String(id))?.name || "Unavailable service").join(", ") || "No reward services selected"}{viewing.rewardSelectionEnabled ? ` · Up to ${viewing.maxRewardCount || 1}` : " · Automatic reward"}</dd></div>
+                </>
+              )}
+              <div><dt>Barbers</dt><dd>{viewing.allBarbers ? "All barbers" : (viewing.barberIds || []).map((id) => barbers.find((barber) => String(barber.id) === String(id))?.name || "Unavailable barber").join(", ")}</dd></div>
+              <div><dt>Promo code</dt><dd>{viewing.promoCode || "Automatic when eligible"}</dd></div>
+              {viewing.happyHourEnabled && <div><dt>Happy hour</dt><dd>{happyHourLabel(viewing)}</dd></div>}
+              {viewing.newCustomerOnly && <div><dt>Eligibility</dt><dd>New customers only</dd></div>}
+              {viewing.minimumAmount > 0 && <div><dt>Minimum booking</dt><dd>₹{Number(viewing.minimumAmount).toFixed(2)}</dd></div>}
+              {viewing.maximumDiscount != null && <div><dt>Maximum discount</dt><dd>₹{Number(viewing.maximumDiscount).toFixed(2)}</dd></div>}
+              {viewing.usageLimit != null && <div><dt>Total uses</dt><dd>{viewing.usageLimit}</dd></div>}
+              {viewing.perCustomerLimit != null && <div><dt>Uses per customer</dt><dd>{viewing.perCustomerLimit}</dd></div>}
+              {viewing.terms && <div><dt>Terms & conditions</dt><dd>{viewing.terms}</dd></div>}
+            </dl>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

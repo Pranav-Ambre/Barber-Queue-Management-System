@@ -28,8 +28,12 @@ const roles = [
 export default function GetStarted() {
   return (
     <div className="min-h-screen px-6 md:px-16 py-10">
-      <Link to="/" className="font-serif text-2xl">
-        Barber Queue
+      <Link to="/" className="get-started-brand">
+        <img
+          src="/assets/barber-queue-logo.svg"
+          alt="Barber Queue"
+          className="public-brand-logo"
+        />
       </Link>
       <div className="max-w-2xl mx-auto mt-16 fade">
         <p className="label">Get started</p>

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Search, Ticket, Star } from "lucide-react";
+import { ArrowUpRight, Clock3, MapPin, Search, Star, Ticket } from "lucide-react";
 import ShopCard from "../../components/common/ShopCard";
 import LiveWait from "../../components/common/LiveWait";
 import { useOwner } from "../../hooks/useOwnerStore";
@@ -30,87 +30,148 @@ export default function Home() {
     .sort((a, b) => a.wait - b.wait)
     .slice(0, 3);
   const actions = [
-    ["/app/shops", "Find a barber", Search],
-    ["/app/queue", "My queue", Ticket],
-    ["/app/reviews", "Reviews", Star],
+    ["/app/shops", "Find shops", Search, "Explore nearby shops and services"],
+    ["/app/queue", "My queue", Ticket, "Follow your active booking"],
+    ["/app/reviews", "Reviews", Star, "Rate a recent visit"],
   ];
   return (
-    <div className="fade">
+    <div className="fade customer-home-page">
+      <header className="customer-home-heading">
+        <div>
+          <p className="label">BARBER QUEUE</p>
+          <h1>Find your next great cut</h1>
+          <p>Discover nearby barbers, compare availability, and stay on top of your visit.</p>
+        </div>
+      </header>
+
       {showQ && (
         <Link
           to="/app/queue"
-          className="block bg-side text-cream p-6 md:p-8 rounded-md border border-brass"
+          className="customer-home-queue-banner"
         >
-          <p className="label !text-brass">Your active queue</p>
-          <div className="flex flex-wrap items-end justify-between gap-4 mt-2">
-            <div>
-              <div className="font-serif text-5xl">#{q.entry.token}</div>
-              <p className="text-cream/70 text-sm mt-1">
-                {q.shop.name} · {q.service.name} with {q.barber.name}
+          <div className="customer-home-queue-top">
+            <p className="label !text-brass">
+              <Ticket size={15} />
+              Your active queue
+            </p>
+            <span className="customer-home-queue-status">{q.entry.status}</span>
+          </div>
+          <div className="customer-home-queue-content">
+            <div className="customer-home-token">
+              <span>Queue token</span>
+              <strong>#{q.entry.token}</strong>
+            </div>
+            <div className="customer-home-queue-shop">
+              <h2>{q.shop.name}</h2>
+              <p>
+                {q.service.name} with {q.barber.name}
               </p>
             </div>
-            <div className="text-right">
-              <div className="font-serif text-3xl">
-                {Math.max(index, 0)} ahead
+            <div className="customer-home-queue-metrics">
+              <div>
+                <span>Queue position</span>
+                <strong>{index >= 0 ? `#${index + 1}` : "Updating"}</strong>
+                <small>
+                  {index >= 0
+                    ? `${Math.max(index, 0)} ahead`
+                    : "Position updating"}
+                </small>
               </div>
-              <p className="text-cream/70 text-sm mt-1">
-                {q.entry.status === "Waiting" ? (
-                  <>
-                    About <LiveWait id={q.entry.id} minutes={wait} />
-                  </>
-                ) : (
-                  q.entry.status
-                )}
-              </p>
+              <div>
+                <span>Estimated wait</span>
+                <strong>
+                  {q.entry.status === "Waiting" ? (
+                    <LiveWait id={q.entry.id} minutes={wait} />
+                  ) : ["Your Turn", "In Service"].includes(q.entry.status) ? (
+                    "Now"
+                  ) : (
+                    q.entry.status
+                  )}
+                </strong>
+              </div>
             </div>
           </div>
+          <span className="customer-home-queue-link">
+            View queue <ArrowUpRight size={16} />
+          </span>
         </Link>
       )}
-      <div className={`grid grid-cols-3 gap-3 ${showQ ? "mt-6" : ""}`}>
-        {actions.map(([to, l, I]) => (
+      <nav className="customer-home-actions" aria-label="Quick actions">
+        {actions.map(([to, label, Icon, description]) => (
           <Link
             key={to}
             to={to}
-            className="bg-card border border-khaki rounded-md p-4 flex flex-col items-center gap-2 text-sm text-center hover:border-gold"
+            className="customer-home-action-card"
           >
-            <I size={20} />
-            {l}
+            <span className="customer-home-action-icon"><Icon size={19} /></span>
+            <span className="customer-home-action-copy">
+              <strong>{label}</strong>
+              <small>{description}</small>
+            </span>
+            <ArrowUpRight className="customer-home-action-arrow" size={16} />
           </Link>
         ))}
-      </div>
-      <h2 className="text-3xl mt-10 mb-5">Nearby shops</h2>
+      </nav>
+
+      <section className="customer-home-section">
+        <div className="customer-home-section-heading">
+          <div>
+            <p className="label">EXPLORE NEARBY</p>
+            <h2>Nearby shops</h2>
+          </div>
+          <Link to="/app/shops" className="customer-home-section-link">
+            Browse all shops <ArrowUpRight size={15} />
+          </Link>
+        </div>
       {live.length ? (
-        <div className="grid grid-cols-2 gap-6">
+        <div className="customer-home-shop-grid">
           {live.slice(0, 4).map((s) => (
             <ShopCard key={s.id} shop={s} />
           ))}
         </div>
       ) : (
-        <p className="text-sm text-coffee/60">No shops available yet.</p>
+        <p className="customer-home-empty">No shops available yet.</p>
       )}
-      <h2 className="text-3xl mt-12 mb-5">Barbers with the shortest wait</h2>
-      <div className="border-t border-khaki">
-        {available.map(({ s, b, wait }) => (
-          <Link
-            key={b.id}
-            to={`/app/shops/${s.id}`}
-            className="flex items-center gap-4 py-4 border-b border-khaki"
-          >
-            <img
-              src={b.photo || ""}
-              alt=""
-              className="w-12 h-12 object-cover rounded-full bg-khaki"
-            />
-            <div className="flex-1 min-w-0">
-              <div className="font-medium">{b.name}</div>
-              <div className="text-sm text-coffee/70 truncate">
-                {b.specialization} · {s.name}
-              </div>
-            </div>
-            <span className="text-sm">{fmtMin(wait)}</span>
-          </Link>
-        ))}
-      </div>
+      </section>
+
+      <section className="customer-home-section customer-home-barbers-section">
+        <div className="customer-home-section-heading">
+          <div>
+            <p className="label">LESS WAIT, MORE STYLE</p>
+            <h2>Barbers with the shortest wait</h2>
+          </div>
+        </div>
+        {available.length ? (
+          <div className="customer-home-barbers">
+            {available.map(({ s, b, wait }) => (
+              <Link
+                key={b.id}
+                to={`/app/shops/${s.id}`}
+                className="customer-home-barber-card"
+              >
+                <img
+                  src={b.photo || "/img/barber-placeholder.svg"}
+                  alt={b.name}
+                  loading="lazy"
+                />
+                <div className="customer-home-barber-copy">
+                  <strong>{b.name}</strong>
+                  <span>{b.specialization || "Barber"}</span>
+                  <small><MapPin size={13} /> {s.name}</small>
+                </div>
+                <span className="customer-home-barber-wait">
+                  <Clock3 size={14} />
+                  {fmtMin(wait)}
+                </span>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="customer-home-empty">
+            No barbers are currently available.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

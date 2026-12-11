@@ -40,50 +40,71 @@ export default function ShopDetail() {
       typeof shop.hours === "string"
         ? shop.hours
         : `${shop.hours?.open || ""} - ${shop.hours?.close || ""}`;
+  const photos = shop.photos || [];
+  const heroPhoto = photos.find((photo) => photo.primary) || photos[0];
+  const galleryPhotos = heroPhoto
+    ? [heroPhoto, ...photos.filter((photo) => photo !== heroPhoto)]
+    : [];
+  const weeklySchedule = scheduleOf(shop);
+  const openNow = isShopOpenNow(shop);
+  const isAvailableNow = openNow && !closure.isClosed;
   return (
-    <div className="fade">
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 bg-khaki">
-        {(shop.photos || []).map((p) => (
-          <img
-            key={p.id}
-            src={p.url}
-            alt="Shop"
-            className="w-full aspect-[4/3] object-cover"
-          />
-        ))}
-      </div>
-      <div className="flex flex-wrap justify-between gap-3 mt-6">
-        <div>
-          <h1 className="text-5xl">{shop.name}</h1>
-          <p className="text-coffee/70 mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <span className="flex gap-1 items-center">
-              <MapPin size={14} />
-              {shop.address}
-            </span>
-            <span className="flex gap-1 items-center">
-              <Clock size={14} />
-              {hours}
-            </span>
-            <Rating
-              v={`${shop.rating || "New"}${shop.reviews ? ` (${shop.reviews})` : ""}`}
+    <div className="fade shop-detail-page">
+      <div
+        className={`shop-detail-gallery ${galleryPhotos.length <= 1 ? "is-single" : galleryPhotos.length === 2 ? "is-double" : ""}`}
+      >
+        {galleryPhotos.length ? (
+          galleryPhotos.map((p, index) => (
+            <img
+              key={p.id || `${shop.id}-photo-${index}`}
+              src={p.url}
+              alt={`${shop.name} ${index === 0 ? "main photo" : `photo ${index + 1}`}`}
+              loading={index === 0 ? "eager" : "lazy"}
             />
-          </p>
-          <p className="text-sm text-coffee/70 mt-2">{shop.description}</p>
+          ))
+        ) : (
+          <img
+            src={shop.image || "/img/shop-placeholder.svg"}
+            alt={`${shop.name} shop`}
+          />
+        )}
+      </div>
+      <div className="shop-detail-profile">
+        <div className="shop-detail-profile-heading">
+          <div>
+            <p className="label">BARBER SHOP PROFILE</p>
+            <h1>{shop.name}</h1>
+          </div>
+          <Badge
+            tone={closure.isClosed ? "alert" : openNow ? "ok" : "alert"}
+          >
+            {closure.isClosed
+              ? "Temporarily Closed"
+              : openNow
+                ? "Open now"
+                : "Closed"}
+          </Badge>
         </div>
-        <Badge
-          tone={
-            closure.isClosed ? "alert" : isShopOpenNow(shop) ? "ok" : "alert"
-          }
-        >
-          {closure.isClosed
-            ? "Temporarily Closed"
-            : isShopOpenNow(shop)
-              ? "Open now"
-              : "Closed"}
-        </Badge>
+        <div className="shop-detail-profile-facts">
+          <span>
+            <MapPin size={15} />
+            {shop.address}
+          </span>
+          <span>
+            <Clock size={15} />
+            {hours}
+          </span>
+          <Rating
+            v={`${shop.rating || "New"}${shop.reviews ? ` (${shop.reviews})` : ""}`}
+          />
+          {distance != null && <span>{distance} km away</span>}
+        </div>
+        {shop.description && (
+          <p className="shop-detail-description">{shop.description}</p>
+        )}
       </div>
       {closure.isClosed && (
-        <div className="mt-4 p-4 border border-rose/30 bg-rose/10 rounded-md">
+        <div className="shop-detail-closure mt-4 p-4 border border-rose/30 bg-rose/10 rounded-md">
           <div className="flex items-start gap-3">
             <AlertTriangle className="text-rose shrink-0 mt-0.5" size={20} />
             <div>
@@ -111,71 +132,94 @@ export default function ShopDetail() {
           </div>
         </div>
       )}
-      {shop.location?.confirmed && (
-        <div className="flex flex-wrap items-center gap-3 mt-3">
-          <p className="text-xs text-coffee/60">
-            {distance != null
-              ? `Distance: ${distance} km`
-              : "Exact location available"}
-          </p>
-          <a
-            className="btn-ghost !py-2 !px-4 text-xs"
-            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${shop.location.lat},${shop.location.lng}`)}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ExternalLink size={14} />
-            Open in Google Maps
-          </a>
-        </div>
-      )}
-      <iframe
-        title="map"
-        className="w-full h-48 mt-6 border border-khaki grayscale"
-        src={`https://maps.google.com/maps?q=${encodeURIComponent(`${shop.location?.lat || ""},${shop.location?.lng || ""} ${shop.address}`)}&output=embed`}
-      />
-      <h2 className="text-3xl mt-12 mb-3">Opening hours & availability</h2>
-      <div className="border-y border-khaki py-4 text-sm">
-        <div className="space-y-1">
-          {ALL_DAYS.map((d) => {
-            const e = scheduleOf(shop)[d];
-            const shifts =
-              e.shifts && e.shifts.length
-                ? e.shifts
-                : [{ open: e.open, close: e.close }];
-            return (
-              <div
-                key={d}
-                className="flex justify-between items-start max-w-sm py-1 border-b border-khaki/30 last:border-0"
+      <div className="shop-detail-information-grid">
+        <section className="shop-detail-info-card shop-detail-map-section">
+          <div className="shop-detail-section-heading">
+            <div>
+              <p className="label">LOCATION</p>
+              <h2>Find the shop</h2>
+            </div>
+            {shop.location?.confirmed && (
+              <a
+                className="shop-detail-directions"
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${shop.location.lat},${shop.location.lng}`)}`}
+                target="_blank"
+                rel="noreferrer"
               >
-                <b className="w-12 shrink-0">{d}</b>
-                <div className="text-right flex-1">
-                  {e.closed ? (
-                    <span className="text-rose font-medium">Closed</span>
-                  ) : (
-                    shifts.map((s, idx) => (
-                      <div key={idx} className="text-xs">
-                        {fmt12(s.open)} - {fmt12(s.close)}
-                      </div>
-                    ))
-                  )}
+                <ExternalLink size={14} />
+                Directions
+              </a>
+            )}
+          </div>
+          {shop.location?.confirmed && (
+            <p className="shop-detail-map-distance">
+              {distance != null
+                ? `Distance: ${distance} km`
+                : "Exact location available"}
+            </p>
+          )}
+          <iframe
+            title={`Map location for ${shop.name}`}
+            className="shop-detail-map"
+            src={`https://maps.google.com/maps?q=${encodeURIComponent(`${shop.location?.lat || ""},${shop.location?.lng || ""} ${shop.address}`)}&output=embed`}
+          />
+        </section>
+
+        <section className="shop-detail-info-card shop-detail-hours-section">
+          <div className="shop-detail-section-heading">
+            <div>
+              <p className="label">VISIT PLANNING</p>
+              <h2>Opening hours</h2>
+            </div>
+            <span
+              className={`shop-detail-today-status ${isAvailableNow ? "is-open" : "is-closed"}`}
+            >
+              {closure.isClosed
+                ? "Temporarily closed"
+                : openNow
+                  ? "Open now"
+                  : "Closed now"}
+            </span>
+          </div>
+          <div className="shop-detail-hours-list">
+            {ALL_DAYS.map((d) => {
+              const e = weeklySchedule[d];
+              const shifts =
+                e.shifts && e.shifts.length
+                  ? e.shifts
+                  : [{ open: e.open, close: e.close }];
+              return (
+                <div key={d} className="shop-detail-hours-row">
+                  <b>{d}</b>
+                  <div>
+                    {e.closed ? (
+                      <span className="is-closed">Closed</span>
+                    ) : (
+                      shifts.map((s, idx) => (
+                        <div key={idx}>
+                          {fmt12(s.open)} - {fmt12(s.close)}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-        <p className="text-coffee/70">{shop.availability?.note}</p>
+              );
+            })}
+          </div>
+          {shop.availability?.note && (
+            <p className="shop-detail-availability-note">
+              {shop.availability.note}
+            </p>
+          )}
+        </section>
       </div>
-      <h2 className="text-3xl mt-12 mb-3">Services</h2>
-      <div className="border-t border-khaki">
+      <h2 className="shop-detail-content-title">Services</h2>
+      <div className="shop-detail-services">
         {list.map((s) => (
-          <div
-            key={s.id}
-            className="flex justify-between py-4 border-b border-khaki"
-          >
-            <span className="font-medium">{s.name}</span>
-            <span className="text-sm flex gap-6">
-              <span>₹{s.price}</span>
+          <div key={s.id} className="shop-detail-service-card">
+            <span className="shop-detail-service-name">{s.name}</span>
+            <span className="shop-detail-service-meta">
+              <span className="shop-detail-service-price">₹{s.price}</span>
               <span>{s.duration} min</span>
               <Badge tone={s.enabled === false ? "alert" : "ok"}>
                 {s.enabled === false ? "Unavailable" : "Available"}
@@ -184,18 +228,18 @@ export default function ShopDetail() {
           </div>
         ))}
       </div>
-      <h2 className="text-3xl mt-12 mb-3">Barbers</h2>
-      <div className="grid md:grid-cols-2 gap-4">
+      <h2 className="shop-detail-content-title">Meet the barbers</h2>
+      <div className="shop-detail-barbers">
         {bs.map((b) => {
           const { count: queueCount, wait } = queueStatsFor(list, shop, b);
           return (
-            <div key={b.id} className="border border-khaki p-4 flex gap-4">
+            <div key={b.id} className="shop-detail-barber-card">
               <img
                 src={b.photo || ""}
-                alt=""
-                className="w-16 h-16 object-cover rounded-full bg-khaki"
+                alt={b.name}
+                className="shop-detail-barber-photo"
               />
-              <div className="text-sm flex-1">
+              <div className="shop-detail-barber-info">
                 <div className="flex justify-between">
                   <b className="text-base">{b.name}</b>
                   <Badge
@@ -249,23 +293,23 @@ export default function ShopDetail() {
           );
         })}
       </div>
-      <h2 className="text-3xl mt-12 mb-3">Policies</h2>
-      <div className="border-t border-khaki">
+      <h2 className="shop-detail-content-title">Shop policies</h2>
+      <div className="shop-detail-policies">
         {Object.entries(shop.policy || {}).map(([k, v]) => (
-          <div key={k} className="py-3 border-b border-khaki">
+          <div key={k} className="shop-detail-policy-card">
             <b>{k}</b>
             <p className="text-sm text-coffee/75">{v}</p>
           </div>
         ))}
       </div>
-      <h2 className="text-3xl mt-12 mb-3">Reviews</h2>
+      <h2 className="shop-detail-content-title">Customer reviews</h2>
       {!reviews.length ? (
-        <p className="text-sm text-coffee/60 border-y border-khaki py-4">
+        <p className="shop-detail-no-reviews">
           No reviews yet.
         </p>
       ) : (
         reviews.map((r) => (
-          <div key={r.id} className="py-3 border-b border-khaki">
+          <div key={r.id} className="shop-detail-review-card">
             <b>{r.customer}</b> <Rating v={r.rating} />
             <p className="text-sm text-coffee/80">{r.text}</p>
             <p className="text-xs text-coffee/60 mt-1">
@@ -274,7 +318,7 @@ export default function ShopDetail() {
           </div>
         ))
       )}
-      <div className="sticky bottom-20 md:bottom-4 mt-10 flex justify-end">
+      <div className="shop-detail-booking-bar sticky bottom-20 md:bottom-4 mt-10 flex justify-end">
         {closure.isClosed ? (
           <button className="btn opacity-60 cursor-not-allowed" disabled>
             Temporarily closed{" "}

@@ -1,5 +1,17 @@
 import { useState } from "react";
-import { Plus, Pencil, Trash2, Upload } from "lucide-react";
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Upload,
+  Eye,
+  Users,
+  Clock3,
+  CalendarDays,
+  Scissors,
+  Phone,
+  Mail,
+} from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import {
   PageHead,
@@ -43,6 +55,11 @@ export default function Barbers() {
   const [avail, setAvail] = useState(null);
   const [uploading, setUploading] = useState(false);
   const qlen = (id) => activeOf(queues[id] || []).length;
+  const availableCount = barbers.filter((barber) => barber.status === "Available").length;
+  const activeQueueCount = barbers.reduce(
+    (total, barber) => total + qlen(barber.id),
+    0,
+  );
 
   const save = async () => {
     if (!form.name.trim() || !isValidName(form.name))
@@ -130,67 +147,134 @@ export default function Barbers() {
     );
 
   return (
-    <>
+    <div className="owner-barbers-page">
       <PageHead
         title="Barbers"
         sub="Manage barber profiles, profile photos, services and availability."
         action={
-          <button className="btn" onClick={() => setForm({ ...blank })}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setForm({ ...blank })}
+          >
             <Plus size={16} />
             Add barber
           </button>
         }
       />
+      <section className="owner-barber-summary">
+        <article>
+          <span><Users size={18} /></span>
+          <div><p>Total barbers</p><strong>{barbers.length.toLocaleString("en-IN")}</strong></div>
+        </article>
+        <article>
+          <span><Scissors size={18} /></span>
+          <div><p>Available now</p><strong>{availableCount.toLocaleString("en-IN")}</strong></div>
+        </article>
+        <article>
+          <span><Clock3 size={18} /></span>
+          <div><p>Active queue</p><strong>{activeQueueCount.toLocaleString("en-IN")}</strong></div>
+        </article>
+      </section>
       {!barbers.length ? (
-        <Empty title="No barbers" text="Add your first barber and assign their services." />
+        <div className="owner-barber-empty">
+          <Empty
+            title="No barbers yet"
+            text="Add your first barber and assign their services."
+          />
+        </div>
       ) : (
-        <div className="grid md:grid-cols-2 gap-5">
+        <div className="owner-barber-grid">
           {barbers.map((b) => (
-            <div key={b.id} className="border border-khaki p-5">
-              <div className="flex gap-4">
-                <div className="w-14 h-14 rounded-full bg-olive text-cream grid place-items-center font-serif text-2xl overflow-hidden shrink-0">
+            <article key={b.id} className="owner-barber-card">
+              <div className="owner-barber-profile">
+                <div className="owner-barber-avatar">
                   {b.photo ? (
-                    <img src={b.photo} alt="" className="w-full h-full object-cover" />
+                    <img src={b.photo} alt={b.name} />
                   ) : (
                     b.name[0]
                   )}
                 </div>
-                <div className="flex-1 text-sm">
-                  <div className="flex justify-between">
-                    <b className="text-lg">{b.name}</b>
+                <div className="owner-barber-bio">
+                  <div className="owner-barber-name-row">
+                    <h2>{b.name}</h2>
                     <StatusBadge s={b.status} />
                   </div>
                   <p>
                     {b.gender}{b.age ? ` · Age ${b.age}` : ""}{" · "}{b.experience} yrs{" "}
                     {b.rating > 0 && <Rating v={b.rating} />}
                   </p>
-                  <p className="text-coffee/70">{b.specialization}</p>
-                  {b.phone && <p className="text-coffee/70 text-xs">📞 {b.phone}</p>}
-                  {b.email && <p className="text-coffee/70 text-xs truncate">✉ {b.email}</p>}
+                  {b.specialization && (
+                    <p className="owner-barber-specialization">
+                      {b.specialization}
+                    </p>
+                  )}
+                  {b.phone && (
+                    <p className="owner-barber-private-detail">
+                      <Phone size={12} />
+                      {b.phone}
+                    </p>
+                  )}
+                  {b.email && (
+                    <p className="owner-barber-private-detail">
+                      <Mail size={12} />
+                      {b.email}
+                    </p>
+                  )}
                 </div>
               </div>
-              <p className="text-sm mt-3">
+              <p className="owner-barber-services">
+                <Scissors size={14} />
                 {b.services.map((id) => services.find((s) => s.id === id)?.name).filter(Boolean).join(", ") || "No services"}
               </p>
               {(b.workingDays || []).length > 0 && (
-                <p className="text-xs text-coffee/60 mt-1">Works: {(b.workingDays || []).join(", ")}</p>
+                <p className="owner-barber-working-days">
+                  <CalendarDays size={14} />
+                  Works: {(b.workingDays || []).join(", ")}
+                </p>
               )}
-              <p className="text-sm text-coffee/70">{qlen(b.id)} in queue</p>
-              <div className="flex flex-wrap items-center gap-3 mt-4 pt-3 border-t border-khaki">
-                <select name="status" aria-label="Status"
-                  className="input !w-auto !py-1.5 text-sm"
-                  value={b.status}
-                  onChange={(e) => choose(b, e.target.value)}
-                >
-                  {["Available", "On Break", "Unavailable"].map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-                <button className="text-sm underline" onClick={() => setView(b)}>View</button>
-                <button aria-label="Edit" onClick={() => setForm({ ...b })}><Pencil size={16} /></button>
-                <button aria-label="Remove" onClick={() => setRm(b)}><Trash2 size={16} /></button>
+              <div className="owner-barber-queue-count">
+                <Users size={15} />
+                <span>{qlen(b.id)} active in queue</span>
               </div>
-            </div>
+              <div className="owner-barber-controls">
+                <label className="owner-barber-availability-control">
+                  <span>Availability</span>
+                  <select
+                    className="input owner-barber-availability"
+                    value={b.status}
+                    onChange={(e) => choose(b, e.target.value)}
+                    aria-label={`Set ${b.name} availability`}
+                  >
+                    {["Available", "On Break", "Unavailable"].map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="owner-barber-actions">
+                  <button type="button" onClick={() => setView(b)}>
+                    <Eye size={15} />
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Edit ${b.name}`}
+                    onClick={() => setForm({ ...b })}
+                  >
+                    <Pencil size={15} />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${b.name}`}
+                    onClick={() => setRm(b)}
+                  >
+                    <Trash2 size={15} />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            </article>
           ))}
         </div>
       )}
@@ -198,11 +282,15 @@ export default function Barbers() {
       {form && (
         <Modal
           title={form.id ? "Edit barber" : "Add barber"}
+          subtitle="Keep profile information, working days and services up to date."
+          size="large"
           onClose={() => setForm(null)}
-          actions={<button className="btn" onClick={save}>Save</button>}
+          panelClassName="owner-barber-modal"
+          closeLabel="Cancel"
+          actions={<button type="button" className="btn" onClick={save}>Save</button>}
         >
-          <div className="space-y-3">
-            <div className="flex items-center gap-4">
+          <div className="owner-barber-form">
+            <div className="owner-barber-form-photo">
               <div className="w-20 h-20 rounded-full bg-card overflow-hidden grid place-items-center text-ivory font-serif text-3xl">
                 {form.photo ? (
                   <img src={form.photo} alt="Barber profile" className="w-full h-full object-cover" />
@@ -223,7 +311,8 @@ export default function Barbers() {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <p className="owner-barber-form-label">Profile details</p>
+            <div className="owner-barber-form-grid">
               <div className="col-span-2">
                 <label className="text-[11px] font-medium text-coffee/70 mb-1 block">
                   Full Name *
@@ -313,7 +402,7 @@ export default function Barbers() {
               </div>
             </div>
 
-            <div>
+            <div className="owner-barber-form-days">
               <div className="label mb-1">Working days</div>
               <div className="flex flex-wrap gap-2">
                 {ALL_DAYS.map((day) => (
@@ -337,7 +426,7 @@ export default function Barbers() {
               </div>
             </div>
 
-            <div>
+            <div className="owner-barber-form-services">
               <div className="label mb-1">Services this barber provides *</div>
               {services.map((s) => (
                 <label key={s.id} className="flex gap-2 py-0.5">
@@ -364,7 +453,7 @@ export default function Barbers() {
       )}
 
       {view && (
-        <Modal title={view.name} onClose={() => setView(null)}>
+        <Modal title={view.name} subtitle="Barber profile and availability" size="standard" onClose={() => setView(null)}>
           <div className="flex gap-4 items-center mb-4">
             {view.photo ? (
               <img src={view.photo} alt="" className="w-20 h-20 rounded-full object-cover" />
@@ -377,8 +466,16 @@ export default function Barbers() {
               <p>{view.gender}{view.age ? ` · Age ${view.age}` : ""}</p>
               <p>{view.experience} years experience</p>
               {view.specialization && <p>{view.specialization}</p>}
-              {view.phone && <p>📞 {view.phone}</p>}
-              {view.email && <p>✉ {view.email}</p>}
+              {view.phone && (
+                <p className="owner-barber-detail-with-icon">
+                  <Phone size={13} /> {view.phone}
+                </p>
+              )}
+              {view.email && (
+                <p className="owner-barber-detail-with-icon">
+                  <Mail size={13} /> {view.email}
+                </p>
+              )}
             </div>
           </div>
           {(view.workingDays || []).length > 0 && (
@@ -395,6 +492,8 @@ export default function Barbers() {
       {rm && (
         <Modal
           title={`Remove ${rm.name}?`}
+          subtitle="Confirm the barber removal."
+          size="compact"
           onClose={() => setRm(null)}
           actions={
             qlen(rm.id) ? null : (
@@ -418,6 +517,8 @@ export default function Barbers() {
       {avail && (
         <Modal
           title={`Set ${avail.b.name} to ${avail.status}?`}
+          subtitle="Choose how to handle customers already waiting."
+          size="compact"
           onClose={() => setAvail(null)}
           actions={
             <button className="btn" onClick={() => setStatus(avail.b, avail.status, avail.move || null)}>
@@ -444,6 +545,6 @@ export default function Barbers() {
           </label>
         </Modal>
       )}
-    </>
+    </div>
   );
 }

@@ -51,6 +51,7 @@ export default function PhotoUploader({ photos, onChange, error }) {
           >
             <img src={p.url} alt="" className="w-full h-full object-cover" />
             <button
+              type="button"
               onClick={() => remove(p.id)}
               aria-label="Remove photo"
               className="absolute top-1 right-1 bg-olive text-cream p-1"
@@ -58,6 +59,7 @@ export default function PhotoUploader({ photos, onChange, error }) {
               <X size={14} />
             </button>
             <button
+              type="button"
               onClick={() =>
                 onChange(photos.map((x) => ({ ...x, primary: x.id === p.id })))
               }

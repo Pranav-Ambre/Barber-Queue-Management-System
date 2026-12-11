@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { AlertCircle, CalendarDays, MessageSquareWarning, Store } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
-import { Empty } from "../../components/common/ui";
+import { Badge, Empty, Modal } from "../../components/common/ui";
 import { relativeTime } from "../../utils/relativeTime";
-import { notifyError, notifySuccess } from "../../utils/toast";
+import { notifyError } from "../../utils/toast";
 
 // Subject: 3-190 chars, word chars + common punctuation (mirrors backend regex)
 const SUBJECT_REGEX = /^[\w\s.,?!'"()\-]{3,190}$/;
@@ -69,57 +70,84 @@ export default function Complaints() {
     }
   };
   return (
-    <div className="fade max-w-3xl">
-      <div className="flex flex-wrap justify-between items-end gap-4 mb-6">
+    <div className="fade customer-records-page customer-complaints-page">
+      <div className="customer-page-heading customer-complaints-heading">
         <div>
           <p className="label">Customer support</p>
-          <h1 className="text-5xl">My Complaints</h1>
+          <h1>My Complaints</h1>
+          <p>Raise an issue and follow its progress with the shop.</p>
         </div>
         <button className="btn" onClick={() => setOpen(true)}>
+          <MessageSquareWarning size={17} />
           New Complaint
         </button>
       </div>
-      {error && <p className="text-sm text-rose mb-4" role="alert">{error}</p>}
+      {error && <p className="customer-complaint-error text-sm text-rose mb-4" role="alert">{error}</p>}
       {loading ? (
-        <p className="text-sm text-coffee/70">Loading complaints...</p>
+        <p className="customer-loading-note">Loading complaints...</p>
       ) : !customerComplaints.length ? (
         <Empty
           title="No complaints"
           text="Your complaints and their resolution status will appear here."
         />
       ) : (
-        customerComplaints.map((c) => (
-          <div key={c.id} className="border-b border-khaki py-5">
-            <div className="flex justify-between gap-3">
-              <div>
-                <b>{c.subject || c.issueType}</b>
-                <p className="text-sm text-coffee/60">
-                  {c.shop} · {c.issueType}
-                  {` · About ${c.targetName || c.targetType}`}
-                </p>
-              </div>
-              <span className="text-xs border border-khaki px-2 py-1">
-                {c.status}
-              </span>
-            </div>
-            <p className="text-sm mt-3">{c.description}</p>
-            <p className="text-xs text-coffee/50 mt-2">
-              {relativeTime(c.createdAt)}
-            </p>
-            {c.resolvedAt && (
-              <p className="text-xs text-olive mt-1">Resolved {relativeTime(c.resolvedAt)}</p>
-            )}
-          </div>
-        ))
+        <div className="customer-complaint-list">
+          {customerComplaints.map((c) => {
+            const status = String(c.status || "");
+            const normalizedStatus = status.toLowerCase();
+            const statusTone = ["resolved", "closed"].includes(normalizedStatus)
+              ? "ok"
+              : ["rejected", "cancelled"].includes(normalizedStatus)
+                ? "alert"
+                : "warn";
+            return (
+              <article key={c.id} className="customer-complaint-card">
+                <div className="customer-complaint-card-heading">
+                  <span className="customer-record-icon"><AlertCircle size={18} /></span>
+                  <div className="customer-record-main">
+                    <h2>{c.subject || c.issueType}</h2>
+                    <p>
+                      <Store size={14} />
+                      {c.shop} · {c.issueType}
+                      {` · About ${c.targetName || c.targetType}`}
+                    </p>
+                  </div>
+                  <Badge tone={statusTone}>{c.status}</Badge>
+                </div>
+                <p className="customer-complaint-description">{c.description}</p>
+                <div className="customer-complaint-meta">
+                  <span>
+                    <CalendarDays size={14} />
+                    Submitted {relativeTime(c.createdAt)}
+                  </span>
+                  {c.resolvedAt && (
+                    <span className="is-resolved">
+                      <CalendarDays size={14} />
+                      Resolved {relativeTime(c.resolvedAt)}
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       )}
       {open && (
-        <div className="fixed inset-0 bg-black/70 grid place-items-center z-50 p-4">
-          <form
-            onSubmit={submit}
-            className="bg-card border border-khaki max-w-xl w-full p-7 space-y-3"
-          >
-            <h2 className="text-3xl">New Complaint</h2>
-            <select name="shopId" aria-label="Shop id"
+        <Modal
+          title="New complaint"
+          subtitle="Customer support · Tell us what happened and we’ll route it to the shop."
+          size="standard"
+          onClose={() => setOpen(false)}
+          actions={
+            <button type="submit" form="customer-complaint-form" className="btn" disabled={saving}>
+              {saving ? "Submitting..." : "Submit complaint"}
+            </button>
+          }
+        >
+          <form id="customer-complaint-form" onSubmit={submit} className="customer-complaint-form">
+            {error && <p className="text-sm text-rose" role="alert">{error}</p>}
+            <div className="customer-complaint-form-grid">
+            <select
               className="input"
               required
               value={f.shopId}
@@ -164,7 +192,8 @@ export default function Complaints() {
               <option>Shop</option>
               <option>Other</option>
             </select>
-            <input name="subject" aria-label="Subject"
+            </div>
+            <input
               className="input"
               required
               placeholder="Subject"
@@ -184,20 +213,8 @@ export default function Complaints() {
                 This complaint is linked to completed booking {presetQueueId}.
               </p>
             )}
-            <div className="flex justify-end gap-3">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setOpen(false)}
-              >
-                Cancel
-              </button>
-              <button className="btn" disabled={saving}>
-                {saving ? "Submitting..." : "Submit complaint"}
-              </button>
-            </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

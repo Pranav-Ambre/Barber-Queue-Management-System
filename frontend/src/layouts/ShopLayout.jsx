@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
+import {
+  NavLink,
+  Outlet,
+  useNavigate,
+  Link,
+  useLocation,
+} from "react-router-dom";
 import {
   LayoutDashboard,
   Store,
@@ -23,6 +29,7 @@ import {
   User,
   MessageSquareWarning,
   CalendarClock,
+  ChevronDown,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useOwner } from "../hooks/useOwnerStore";
@@ -30,99 +37,164 @@ import { StatusBadge, Empty } from "../components/common/ui";
 import { hasPermission } from "../utils/coOwnerPermissions";
 
 const groupsWithPermissions = [
-  [null, [["/shop", "Dashboard", LayoutDashboard, true, null]]],
-  [
-    "Shop",
-    [
+  {
+    id: "overview",
+    label: "Overview",
+    Icon: LayoutDashboard,
+    items: [
+      ["/shop", "Dashboard", LayoutDashboard, true, null],
       ["/shop/shop", "Shop Overview", Store, true, "manage_profile"],
+    ],
+  },
+  {
+    id: "shop-profile",
+    label: "Shop profile",
+    Icon: Store,
+    items: [
       ["/shop/shop/details", "Shop Details", FileText, false, "manage_profile"],
       ["/shop/shop/photos", "Photos", Images, false, "manage_profile"],
       ["/shop/shop/location", "Location", MapPin, false, "manage_profile"],
       ["/shop/shop/hours", "Opening Hours", Clock, false, "manage_hours"],
       ["/shop/shop/policies", "Policies", ScrollText, false, "manage_profile"],
     ],
-  ],
-  [
-    "Operations",
-    [
+  },
+  {
+    id: "operations",
+    label: "Operations",
+    Icon: ListOrdered,
+    items: [
       ["/shop/queue", "Queue", ListOrdered, false, "manage_queue"],
       ["/shop/prebookings", "Prebookings", CalendarClock, false, "manage_queue"],
       ["/shop/barbers", "Barbers", Scissors, false, "manage_barbers"],
       ["/shop/services", "Services", Tag, false, "manage_services"],
     ],
-  ],
-  [
-    "Business",
-    [
+  },
+  {
+    id: "business",
+    label: "Business",
+    Icon: Wallet,
+    items: [
       ["/shop/customers", "Customers", Users, false, "view_analytics"],
       ["/shop/payments", "Payments", CreditCard, false, "view_analytics"],
       ["/shop/earnings", "Earnings", Wallet, false, "view_analytics"],
       ["/shop/reviews", "Reviews", Star, false, "view_analytics"],
       ["/shop/complaints", "Complaints", MessageSquareWarning, false, null],
     ],
-  ],
-  [null, [["/shop/notifications", "Notifications", Bell, false, null]]],
+  },
+  {
+    id: "support-settings",
+    label: "Support & settings",
+    Icon: Bell,
+    items: [
+      ["/shop/notifications", "Notifications", Bell, false, null],
+      ["/shop/settings", "Settings", Settings, false, null, "manage_upi"],
+    ],
+  },
 ];
 
 export default function ShopLayout() {
   const [drawer, setDrawer] = useState(false);
   const nav = useNavigate();
+  const { pathname } = useLocation();
   const { logout, user } = useAuth();
   const { shop, notifications } = useOwner();
   const isCoOwner = user?.role === "co_owner";
 
   const allowedGroups = groupsWithPermissions
-    .map(([h, items]) => [
-      h,
-      items.filter(
-        ([to, l, I, end, perm]) => !perm || hasPermission(user, perm),
-      ),
-    ])
-    .filter(([_, items]) => items.length > 0);
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(([, , , , perm, gate]) => {
+        if (perm && !hasPermission(user, perm)) return false;
+        if (gate === "manage_upi" && isCoOwner && !hasPermission(user, gate))
+          return false;
+        return true;
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
+  const activeGroupId = allowedGroups.find((group) =>
+    group.items.some(([to, , , end]) =>
+      end
+        ? pathname === to
+        : pathname === to || pathname.startsWith(`${to}/`),
+    ),
+  )?.id;
+  const [navExpansion, setNavExpansion] = useState(() => ({
+    pathname,
+    groupId: activeGroupId,
+  }));
+  const expandedGroup =
+    navExpansion.pathname === pathname ? navExpansion.groupId : activeGroupId;
 
   const out = () => {
     logout();
     nav("/");
   };
   const side = (
-    <div className="flex flex-col h-full py-6 overflow-y-auto">
-      <div className="font-serif text-2xl text-cream px-6 mb-1">
-        Barber Queue
+    <div className="shop-sidebar flex flex-col h-full py-6 overflow-y-auto">
+      <div className="sidebar-brand-lockup px-6 mb-1">
+        <img
+          src="/assets/barber-queue-logo-inverse.svg"
+          alt="Barber Queue"
+          className="sidebar-brand-logo"
+        />
       </div>
       <div className="label !text-brass px-6 mb-6">
         {isCoOwner ? `${user?.title || "Co-Owner"}` : "Shop dashboard"}
       </div>
-      <nav className="flex-1">
-        {allowedGroups.map(([h, items], i) => (
-          <div key={i} className="mb-4">
-            {h && <div className="label !text-cream/50 px-6 mb-1">{h}</div>}
-            {items.map(([to, l, I, end]) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                onClick={() => setDrawer(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-6 py-2 text-sm ${isActive ? "bg-brass text-side font-medium" : "text-cream/80 hover:bg-sidehover hover:text-cream"}`
+      <nav className="shop-sidebar-nav flex-1" aria-label="Shop dashboard">
+        {allowedGroups.map(({ id, label, Icon, items }) => {
+          const isOpen = expandedGroup === id;
+          const isActive = activeGroupId === id;
+          const submenuId = `shop-nav-${id}`;
+          return (
+            <div key={id} className="shop-nav-group">
+              <button
+                type="button"
+                className={`shop-nav-trigger ${isActive ? "is-active" : ""}`}
+                aria-expanded={isOpen}
+                aria-controls={submenuId}
+                onClick={() =>
+                  setNavExpansion({
+                    pathname,
+                    groupId: isOpen ? null : id,
+                  })
                 }
               >
-                <I size={16} />
-                {l}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span>
+                <ChevronDown
+                  className={`shop-nav-chevron ${isOpen ? "is-open" : ""}`}
+                  size={15}
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                id={submenuId}
+                className={`shop-nav-submenu ${isOpen ? "is-open" : ""}`}
+                aria-hidden={!isOpen}
+                inert={!isOpen}
+              >
+                <div className="shop-nav-submenu-inner">
+                  {items.map(([to, itemLabel, ItemIcon, end]) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={end}
+                      onClick={() => setDrawer(false)}
+                      className={({ isActive: itemIsActive }) =>
+                        `shop-nav-link ${itemIsActive ? "is-active" : ""}`
+                      }
+                    >
+                      <ItemIcon size={15} aria-hidden="true" />
+                      <span>{itemLabel}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </nav>
-      {(!isCoOwner || hasPermission(user, "manage_upi")) && (
-        <NavLink
-          to="/shop/settings"
-          onClick={() => setDrawer(false)}
-          className="flex items-center gap-3 px-6 py-2 text-sm text-cream/80 hover:bg-sidehover hover:text-cream"
-        >
-          <Settings size={16} />
-          Settings
-        </NavLink>
-      )}
       <button
         onClick={out}
         className="flex items-center gap-3 px-6 py-2 text-sm text-cream/80 hover:bg-sidehover hover:text-cream"

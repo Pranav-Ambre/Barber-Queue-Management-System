@@ -89,7 +89,7 @@ function ownerScope(req) {
 
 export async function listOwnerComplaints(req, res) {
   const scope = ownerScope(req);
-  const [rows] = await pool.query(`${complaintSelect} WHERE c.target_type='staff' AND ${scope.sql} ORDER BY c.created_at DESC`, scope.params);
+  const [rows] = await pool.query(`${complaintSelect} WHERE ${scope.sql} ORDER BY c.created_at DESC`, scope.params);
   res.json(rows.map(mapComplaint));
 }
 

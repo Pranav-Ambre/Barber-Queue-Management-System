@@ -164,7 +164,7 @@ export default function EmergencyClosure({ shop, onUpdate }) {
       )}
 
       {modalOpen && (
-        <Modal title="Emergency / Temporary Closure" onClose={() => setModalOpen(false)} actions={<button className="btn text-xs !py-2 !px-4" onClick={handleSave} disabled={saving}>{saving ? "Saving..." : "Confirm & Close Shop"}</button>}>
+        <Modal title="Emergency / Temporary Closure" subtitle="Pause bookings for a defined period and notify affected customers." size="standard" onClose={() => setModalOpen(false)} actions={<button className="btn text-xs !py-2 !px-4" onClick={handleSave} disabled={saving}>{saving ? "Saving..." : "Confirm & Close Shop"}</button>}>
           <div className="space-y-4">
             <div className="flex gap-2">
               {["hours", "days"].map((item) => <button key={item} type="button" className={`btn-ghost text-xs ${mode === item ? "!border-brass !bg-brass !text-cream hover:!bg-brass" : ""}`} onClick={() => setMode(item)}>{item === "hours" ? "Hours-based" : "Day-based"}</button>)}

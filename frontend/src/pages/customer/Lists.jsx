@@ -1,7 +1,25 @@
 import { useEffect, useState } from "react";
 import { useOwner } from "../../hooks/useOwnerStore";
-import { Trash2 } from "lucide-react";
-import { Badge, Empty } from "../../components/common/ui";
+import {
+  AlertCircle,
+  Bell,
+  CalendarDays,
+  CheckCircle2,
+  Clock3,
+  CreditCard,
+  Info,
+  Scissors,
+  Store,
+  Trash2,
+  UserRound,
+} from "lucide-react";
+import {
+  Badge,
+  Empty,
+  Modal,
+  Pagination,
+} from "../../components/common/ui";
+import usePagination from "../../hooks/usePagination";
 import { relativeTime } from "../../utils/relativeTime";
 import { api } from "../../services/api";
 import {
@@ -13,6 +31,23 @@ const bookingDateKey = (value) =>
   /^\d{4}-\d{2}-\d{2}/.test(String(value || ""))
     ? String(value).slice(0, 10)
     : "";
+
+const bookingDisplayStatus = (queueStatus, paymentStatus) => {
+  if (["Waiting", "Your Turn", "In Service"].includes(queueStatus))
+    return "Upcoming";
+  if (["Scheduled", "Prebooked"].includes(queueStatus) || paymentStatus === "Scheduled")
+    return "Scheduled";
+  if (
+    ["Completed", "Cancelled", "Skipped", "No Show", "Emergency Closed"].includes(
+      queueStatus,
+    )
+  )
+    return queueStatus;
+  if (paymentStatus === "Successful") return "Completed";
+  if (paymentStatus === "Cancelled" || paymentStatus === "Refunded")
+    return "Cancelled";
+  return paymentStatus || queueStatus || "Pending";
+};
 
 export function Bookings() {
   const { customerPayments, customerQueue } = useOwner();
@@ -38,22 +73,12 @@ export function Bookings() {
   const rows = [...grouped.values()].map((p) => {
     const liveEntry =
       customerQueue?.entry?.id === p.queueId ? customerQueue.entry : null;
-    const displayStatus = liveEntry
-      ? liveEntry.status === "Cancelled" || liveEntry.status === "No Show"
-        ? "Cancelled"
-        : liveEntry.status === "Completed"
-          ? "Completed"
-          : "Upcoming"
-      : p.status === "Successful"
-        ? "Completed"
-        : p.status === "Cancelled" || p.status === "Refunded"
-          ? "Cancelled"
-          : p.status;
     return {
       ...p,
-      status: displayStatus === "Successful" && p.status === "Scheduled"
-        ? "Scheduled"
-        : displayStatus,
+      status: bookingDisplayStatus(
+        liveEntry?.status || p.queueStatus,
+        p.status,
+      ),
     };
   });
   const live = customerQueue
@@ -73,8 +98,15 @@ export function Bookings() {
             month: "short",
             year: "numeric",
           }),
+          time: customerQueue.entry.scheduledTime || "",
           price: customerQueue.entry.paymentAmount,
-          status: "Upcoming",
+          status: bookingDisplayStatus(
+            customerQueue.entry.status,
+            customerQueue.entry.status === "Scheduled" ||
+              customerQueue.entry.status === "Prebooked"
+              ? "Scheduled"
+              : "Successful",
+          ),
         },
       ]
     : [];
@@ -84,86 +116,111 @@ export function Bookings() {
       (r) => !live.some((x) => x.id === r.queueId || x.id === r.id),
     ),
   ].filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i);
-  const today = toLocalDateString();
-  const upcoming = all
-    .filter(
-      (booking) =>
-        bookingDateKey(booking.date) > today && booking.status !== "Cancelled",
-    )
-    .sort((a, b) => bookingDateKey(a.date).localeCompare(bookingDateKey(b.date)));
-  const upcomingIds = new Set(upcoming.map((booking) => booking.id));
-  const previous = all
-    .filter((booking) => !upcomingIds.has(booking.id))
-    .sort((a, b) => bookingDateKey(b.date).localeCompare(bookingDateKey(a.date)));
-  const renderBooking = (booking) => {
-    const dateKey = bookingDateKey(booking.date);
-    const dateLabel = dateKey
-      ? formatDateDisplay(dateKey, true)
-      : booking.date;
-    return (
-      <div
-        key={booking.id}
-        className="flex flex-wrap justify-between gap-2 py-4 border-b border-khaki last:border-0"
-      >
-        <div>
-          <b>{booking.shop}</b>
-          <p className="text-sm text-coffee/70">
-            {booking.service} with {booking.barber} · {dateLabel}
+  const upcoming = all.filter((booking) =>
+    ["Upcoming", "Scheduled"].includes(booking.status),
+  );
+  const history = all.filter(
+    (booking) => !["Upcoming", "Scheduled"].includes(booking.status),
+  );
+  const upcomingPagination = usePagination(upcoming);
+  const historyPagination = usePagination(history);
+  const renderBooking = (booking) => (
+    <article key={booking.id} className="customer-booking-card">
+      <div className="customer-booking-heading">
+        <span className="customer-record-icon"><Store size={18} /></span>
+        <div className="customer-record-main">
+          <h3>{booking.shop || "Shop"}</h3>
+          <p>
+            <UserRound size={14} />
+            {booking.barber || "Barber"}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          ₹{booking.price}
-          <Badge
-            tone={
-              booking.status === "Cancelled"
-                ? "alert"
-                : booking.status === "Upcoming"
-                  ? "info"
-                  : "ok"
-            }
-          >
-            {booking.status}
-          </Badge>
-        </div>
+        <Badge
+          tone={
+            booking.status === "Cancelled"
+              ? "alert"
+              : ["Upcoming", "Scheduled"].includes(booking.status)
+                ? "info"
+                : "ok"
+          }
+        >
+          {booking.status}
+        </Badge>
       </div>
-    );
-  };
+      <div className="customer-booking-service">
+        <Scissors size={15} />
+        <span>{booking.service || "Service"}</span>
+      </div>
+      <div className="customer-booking-meta">
+        {booking.date && (
+          <span>
+            <CalendarDays size={15} />
+            {booking.date}
+          </span>
+        )}
+        {booking.time && (
+          <span>
+            <Clock3 size={15} />
+            {booking.time}
+          </span>
+        )}
+      </div>
+      <div className="customer-booking-total">
+        <span>Amount</span>
+        <strong>₹{Number(booking.price || 0).toFixed(2)}</strong>
+      </div>
+    </article>
+  );
   return (
-    <div className="fade">
-      <h1 className="text-5xl mb-6">Bookings</h1>
+    <div className="fade customer-records-page">
+      <header className="customer-page-heading">
+        <div>
+          <p className="label">Your visits</p>
+          <h1>Bookings</h1>
+          <p>Keep track of your upcoming appointments and past visits.</p>
+        </div>
+      </header>
       {!all.length ? (
         <Empty
           title="No bookings"
           text="Your queue payments and completed visits will appear here."
         />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="border border-khaki rounded-md p-4 md:p-5">
-            <div className="flex justify-between items-baseline gap-3 border-b border-khaki pb-3">
-              <h2 className="font-serif text-2xl">Past &amp; current bookings</h2>
-              <span className="text-sm text-coffee/60">{previous.length}</span>
-            </div>
-            {previous.length ? (
-              previous.map(renderBooking)
-            ) : (
-              <p className="text-sm text-coffee/60 py-5">
-                No past or current bookings.
-              </p>
-            )}
-          </section>
-          <section className="border border-khaki rounded-md p-4 md:p-5">
-            <div className="flex justify-between items-baseline gap-3 border-b border-khaki pb-3">
-              <h2 className="font-serif text-2xl">Upcoming pre-bookings</h2>
-              <span className="text-sm text-coffee/60">{upcoming.length}</span>
-            </div>
-            {upcoming.length ? (
-              upcoming.map(renderBooking)
-            ) : (
-              <p className="text-sm text-coffee/60 py-5">
-                No upcoming pre-bookings.
-              </p>
-            )}
-          </section>
+        <div className="customer-booking-sections">
+          {upcoming.length > 0 && (
+            <section>
+              <div className="customer-section-heading">
+                <div>
+                  <p className="label">Next on your schedule</p>
+                  <h2>Upcoming</h2>
+                </div>
+                <span>{upcoming.length}</span>
+              </div>
+              <div className="customer-booking-grid">
+                {upcomingPagination.pageItems.map(renderBooking)}
+              </div>
+              {upcomingPagination.pagination && (
+                <Pagination {...upcomingPagination.pagination} />
+              )}
+            </section>
+          )}
+          {history.length > 0 && (
+            <section>
+              <div className="customer-section-heading">
+                <div>
+                  <p className="label">Your past appointments</p>
+                  <h2>Booking history</h2>
+                </div>
+                <span>{history.length}</span>
+              </div>
+              <div className="customer-booking-grid">
+                {historyPagination.pageItems.map(renderBooking)}
+              </div>
+              {historyPagination.pagination && (
+                <Pagination {...historyPagination.pagination} />
+              )}
+            </section>
+          )}
         </div>
       )}
     </div>
@@ -172,20 +229,25 @@ export function Bookings() {
 export function Payments() {
   const { customerPayments } = useOwner();
   const [selected, setSelected] = useState(null);
+  const paymentPagination = usePagination(customerPayments);
   const total = customerPayments
     .filter((p) => p.status === "Successful")
     .reduce((n, p) => n + Number(p.amount || 0), 0);
 
   return (
-    <div className="fade">
-      <div className="flex flex-wrap justify-between items-end gap-4 mb-6">
+    <div className="fade customer-records-page">
+      <div className="customer-page-heading customer-payment-heading">
         <div>
-          <p className="label">Payment history</p>
-          <h1 className="text-5xl">My Payments</h1>
+          <p className="label">Transaction history</p>
+          <h1>My Payments</h1>
+          <p>View payments linked to your bookings and visits.</p>
         </div>
-        <div className="text-right">
-          <p className="label">Successful spend</p>
-          <p className="font-serif text-3xl">₹{total}</p>
+        <div className="customer-payment-total">
+          <span className="customer-record-icon"><CreditCard size={19} /></span>
+          <div>
+            <p className="label">Successful spend</p>
+            <p>₹{total}</p>
+          </div>
         </div>
       </div>
 
@@ -195,60 +257,63 @@ export function Payments() {
           text="Your booking payments will appear here."
         />
       ) : (
-        <div className="border-t border-khaki">
-          {customerPayments.map((p) => (
+        <div className="customer-payment-list">
+          {paymentPagination.pageItems.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => setSelected(p)}
-              className="w-full text-left flex flex-wrap justify-between gap-3 py-4 border-b border-khaki hover:bg-olive/5"
+              className="customer-payment-row"
             >
-              <div>
+              <span className="customer-record-icon"><CreditCard size={17} /></span>
+              <div className="customer-record-main">
                 <b>{p.shop || "Shop"}</b>
-                <p className="text-sm text-coffee/65">
-                  {p.service} · {p.barber}
+                <p className="customer-payment-service">
+                  <Scissors size={14} />
+                  {p.service || "Service"}
+                  {p.barber ? ` · ${p.barber}` : ""}
                 </p>
-                <p className="text-xs text-coffee/50">
-                  {p.id} · {p.date}, {p.time}
+                <p className="customer-payment-id">
+                  Transaction {p.id}
                 </p>
               </div>
-              <div className="text-right">
-                <b>₹{p.amount}</b>
-                <p
-                  className={`text-xs mt-1 ${p.status === "Successful" ? "text-olive" : p.status === "Cancelled" ? "text-rose" : "text-gold"}`}
+              <div className="customer-payment-date">
+                <CalendarDays size={15} />
+                <span>
+                  {[p.date, p.time].filter(Boolean).join(" · ") ||
+                    "Date unavailable"}
+                </span>
+              </div>
+              <div className="customer-payment-amount">
+                <strong>₹{Number(p.amount || 0).toFixed(2)}</strong>
+                <Badge
+                  tone={
+                    p.status === "Successful"
+                      ? "ok"
+                      : p.status === "Cancelled"
+                        ? "alert"
+                        : "warn"
+                  }
                 >
                   {p.status}
-                </p>
+                </Badge>
               </div>
             </button>
           ))}
+          {paymentPagination.pagination && (
+            <Pagination {...paymentPagination.pagination} />
+          )}
         </div>
       )}
 
       {selected && (
-        <div
-          className="fixed inset-0 bg-black/70 grid place-items-center z-50 p-4"
-          onClick={() => setSelected(null)}
+        <Modal
+          title={selected.shop || "Shop"}
+          subtitle="Transaction details"
+          size="standard"
+          onClose={() => setSelected(null)}
         >
-          <div
-            className="bg-card border border-khaki max-w-lg w-full p-7"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-start gap-4">
-              <div>
-                <p className="label">Transaction details</p>
-                <h2 className="text-3xl">{selected.shop || "Shop"}</h2>
-              </div>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setSelected(null)}
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="space-y-3 mt-6 text-sm">
+            <div className="customer-payment-modal-rows space-y-3 text-sm">
               <Row k="Transaction ID" v={selected.id} />
               <Row k="Service" v={selected.service} />
               <Row k="Barber" v={selected.barber} />
@@ -310,8 +375,7 @@ export function Payments() {
                 </p>
               </div>
             )}
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -346,49 +410,64 @@ export function Refunds() {
   }, []);
 
   return (
-    <div className="fade">
-      <h1 className="text-5xl mb-2">Refunds</h1>
-      <p className="text-coffee/70 mb-6">
-        Emergency-closure refund requests remain visible here until completed.
-      </p>
+    <div className="fade customer-records-page">
+      <header className="customer-page-heading">
+        <div>
+          <p className="label">Payment support</p>
+          <h1>Refunds</h1>
+          <p>Follow the status of refunds requested for your bookings.</p>
+        </div>
+      </header>
+      <div className="customer-refund-note">
+        <Info size={17} />
+        <p>Emergency-closure refund requests remain visible here until completed.</p>
+      </div>
       {loading ? (
-        <p className="text-sm text-coffee/60">Loading...</p>
+        <p className="customer-loading-note">Loading refunds...</p>
       ) : !refunds.length ? (
         <Empty
           title="No refunds"
           text="Refund requests and completed refunds will appear here."
         />
       ) : (
-        <div className="border-t border-khaki">
+        <div className="customer-refund-list">
           {refunds.map((refund) => (
-            <div
-              key={refund.id}
-              className="flex flex-wrap justify-between gap-3 py-4 border-b border-khaki"
-            >
-              <div>
-                <b>{refund.shopName || "Shop"}</b>
-                <p className="text-sm text-coffee/70">
+            <article key={refund.id} className="customer-refund-card">
+              <div className="customer-refund-main">
+                <div className="customer-refund-shop">
+                  <span className="customer-record-icon"><Store size={17} /></span>
+                  <div>
+                    <h2>{refund.shopName || "Shop"}</h2>
+                    <p className="customer-refund-services">
                   {refund.services?.map((service) => service.name).join(" + ") ||
                     "Booking"}{" "}
                   · Token {refund.token || "-"}
-                </p>
-                <p className="text-xs text-coffee/55">{refund.id}</p>
+                    </p>
+                  </div>
+                </div>
+                <div className="customer-refund-reference">
+                  <span>Refund request</span>
+                  <strong>{refund.id}</strong>
+                  {refund.createdAt && (
+                    <time>
+                      {new Date(refund.createdAt).toLocaleDateString("en-IN", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </time>
+                  )}
+                </div>
               </div>
-              <div className="text-right">
-                <b>₹{refund.amount}</b>
-                <p
-                  className={
-                    refund.refundStatus === "completed"
-                      ? "text-olive text-sm"
-                      : "text-gold text-sm"
-                  }
-                >
+              <div className="customer-refund-status">
+                <strong>₹{Number(refund.amount || 0).toFixed(2)}</strong>
+                <Badge tone={refund.refundStatus === "completed" ? "ok" : "warn"}>
                   {refund.refundStatus === "completed"
                     ? "Refunded"
                     : "Refund requested"}
-                </p>
+                </Badge>
               </div>
-            </div>
+            </article>
           ))}
         </div>
       )}
@@ -397,34 +476,58 @@ export function Refunds() {
 }
 export const Notifications = () => {
   const { notifications, removeNotification } = useOwner();
+  const notificationPagination = usePagination(notifications);
   return (
-    <div className="fade">
-      <h1 className="text-5xl mb-6">Notifications</h1>
+    <div className="fade customer-records-page">
+      <header className="customer-page-heading">
+        <div>
+          <p className="label">Stay up to date</p>
+          <h1>Notifications</h1>
+          <p>Updates about your bookings, payments and shops.</p>
+        </div>
+      </header>
       {!notifications.length ? (
         <Empty title="All caught up" text="No notifications." />
       ) : (
-        notifications.map((n) => (
-          <div
-            key={n.id}
-            className={`py-4 border-b border-khaki pl-3 border-l-2 flex justify-between gap-3 ${n.tone === "alert" ? "border-l-rose" : n.tone === "ok" ? "border-l-olive" : "border-l-brass"}`}
-          >
-            <div>
-              <p>{n.text}</p>
-              <p className="text-xs text-coffee/60">
-                {n.shop ? `${n.shop} · ` : ""}
-                {relativeTime(n.createdAt || n.time)}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="text-coffee/50 hover:text-rose"
-              title="Delete notification"
-              onClick={() => removeNotification(n.id)}
-            >
-              <Trash2 size={16} />
-            </button>
-          </div>
-        ))
+        <div className="customer-notification-list">
+          {notificationPagination.pageItems.map((n) => {
+            const NotificationIcon =
+              n.tone === "alert"
+                ? AlertCircle
+                : n.tone === "ok"
+                  ? CheckCircle2
+                  : Bell;
+            return (
+              <article
+                key={n.id}
+                className={`customer-notification-row tone-${n.tone || "info"}`}
+              >
+                <span className="customer-notification-icon">
+                  <NotificationIcon size={19} />
+                </span>
+                <div className="customer-notification-copy">
+                  <p>{n.text}</p>
+                  <div>
+                    {n.shop && <span>{n.shop}</span>}
+                    <time>{relativeTime(n.createdAt || n.time)}</time>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="customer-notification-delete"
+                  title="Delete notification"
+                  aria-label="Delete notification"
+                  onClick={() => removeNotification(n.id)}
+                >
+                  <Trash2 size={17} />
+                </button>
+              </article>
+            );
+          })}
+          {notificationPagination.pagination && (
+            <Pagination {...notificationPagination.pagination} />
+          )}
+        </div>
       )}
     </div>
   );

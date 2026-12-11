@@ -33,44 +33,57 @@ import {
   RotateCcw,
   Sparkles,
   CalendarClock,
+  ChevronDown,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useOwner } from "../hooks/useOwnerStore";
 import { StatusBadge, Empty } from "../components/common/ui";
 const groups = [
-  [
-    null,
-    [
-      ["/owner", "Dashboard", LayoutDashboard, true],
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    Icon: LayoutDashboard,
+    items: [["/owner", "Dashboard", LayoutDashboard, true]],
+  },
+  {
+    id: "shop-management",
+    label: "Shop Management",
+    Icon: Store,
+    items: [
       ["/owner/shops", "My Shops", FolderOpen],
-    ],
-  ],
-  [
-    "My Shop",
-    [
       ["/owner/shop", "Shop Overview", Store, true],
       ["/owner/shop/details", "Shop Details", FileText],
-      ["/owner/shop/co-owners", "Co-Owners & Staff", Users],
       ["/owner/shop/photos", "Photos", Images],
       ["/owner/shop/location", "Location", MapPin],
       ["/owner/shop/hours", "Opening Hours", Clock],
       ["/owner/shop/policies", "Policies", ScrollText],
-      ["/owner/schemes", "Schemes & Offers", Sparkles],
     ],
-  ],
-  [
-    "Operations",
-    [
+  },
+  {
+    id: "team-management",
+    label: "Team Management",
+    Icon: Users,
+    items: [
+      ["/owner/shop/co-owners", "Co-Owners & Staff", Users],
+      ["/owner/barbers", "Barbers", Scissors],
+    ],
+  },
+  {
+    id: "operations",
+    label: "Operations",
+    Icon: ListOrdered,
+    items: [
       ["/owner/queue", "Queue", ListOrdered],
       ["/owner/prebookings", "Prebookings", CalendarClock],
-      ["/owner/barbers", "Barbers", Scissors],
       ["/owner/services", "Services", Tag],
       ["/owner/all-services", "All Shop Services", Layers3],
     ],
-  ],
-  [
-    "Business",
-    [
+  },
+  {
+    id: "business",
+    label: "Business",
+    Icon: Wallet,
+    items: [
       ["/owner/customers", "Customers", Users],
       ["/owner/payments", "Payments", CreditCard],
       ["/owner/earnings", "Earnings", Wallet],
@@ -78,8 +91,17 @@ const groups = [
       ["/owner/complaints", "Complaints", MessageSquareWarning],
       ["/owner/closure-resolutions", "Closure resolutions", RotateCcw],
     ],
-  ],
-  [null, [["/owner/notifications", "Notifications", Bell]]],
+  },
+  {
+    id: "more",
+    label: "More",
+    Icon: Sparkles,
+    items: [
+      ["/owner/schemes", "Schemes & Offers", Sparkles],
+      ["/owner/notifications", "Notifications", Bell],
+      ["/owner/settings", "Settings", Settings],
+    ],
+  },
 ];
 const open_ok = [
   "/owner",
@@ -98,6 +120,19 @@ export default function OwnerLayout() {
   const { logout } = useAuth();
   const { shop, owner, notifications, shops, currentShopId, selectShop } =
     useOwner();
+  const activeGroupId = groups.find((group) =>
+    group.items.some(([to, , , end]) =>
+      end
+        ? pathname === to
+        : pathname === to || pathname.startsWith(`${to}/`),
+    ),
+  )?.id;
+  const [navExpansion, setNavExpansion] = useState(() => ({
+    pathname,
+    groupId: activeGroupId,
+  }));
+  const expandedGroup =
+    navExpansion.pathname === pathname ? navExpansion.groupId : activeGroupId;
   const out = () => {
     logout();
     nav("/");
@@ -111,47 +146,75 @@ export default function OwnerLayout() {
       }[shop.status] || null
     : null;
   const side = (
-    <div className="flex flex-col h-full py-6 overflow-y-auto">
-      <div className="font-serif text-2xl text-cream px-6 mb-1">
-        Barber Queue
+    <div className="owner-sidebar flex flex-col h-full py-6">
+      <div className="sidebar-brand-lockup px-6 mb-1">
+        <img
+          src="/assets/barber-queue-logo-inverse.svg"
+          alt="Barber Queue"
+          className="sidebar-brand-logo"
+        />
       </div>
       <div className="label !text-brass px-6 mb-6">Owner</div>
-      <nav className="flex-1">
-        {groups.map(([h, items], i) => (
-          <div key={i} className="mb-4">
-            {h && <div className="label !text-cream/50 px-6 mb-1">{h}</div>}
-            {items.map(([to, l, I, end]) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                onClick={() => setDrawer(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-6 py-2 text-sm ${isActive ? "bg-brass text-side font-medium" : "text-cream/80 hover:bg-sidehover hover:text-cream"}`
+      <nav className="owner-sidebar-nav" aria-label="Owner dashboard">
+        {groups.map(({ id, label, Icon, items }) => {
+          const isOpen = expandedGroup === id;
+          const isActive = activeGroupId === id;
+          const submenuId = `owner-nav-${id}`;
+          return (
+            <div key={id} className="owner-nav-group">
+              <button
+                type="button"
+                className={`owner-nav-trigger ${isActive ? "is-active" : ""}`}
+                aria-expanded={isOpen}
+                aria-controls={submenuId}
+                onClick={() =>
+                  setNavExpansion({
+                    pathname,
+                    groupId: isOpen ? null : id,
+                  })
                 }
               >
-                <I size={16} />
-                {l}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span>
+                <ChevronDown
+                  className={`owner-nav-chevron ${isOpen ? "is-open" : ""}`}
+                  size={15}
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                id={submenuId}
+                className={`owner-nav-submenu ${isOpen ? "is-open" : ""}`}
+                aria-hidden={!isOpen}
+                inert={!isOpen}
+              >
+                <div className="owner-nav-submenu-inner">
+                  {items.map(([to, itemLabel, ItemIcon, end]) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={end}
+                      onClick={() => setDrawer(false)}
+                      className={({ isActive: itemIsActive }) =>
+                        `owner-nav-link ${itemIsActive ? "is-active" : ""}`
+                      }
+                    >
+                      <ItemIcon size={15} aria-hidden="true" />
+                      <span>{itemLabel}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </nav>
-      <NavLink
-        to="/owner/settings"
-        onClick={() => setDrawer(false)}
-        className="flex items-center gap-3 px-6 py-2 text-sm text-cream/80 hover:bg-sidehover hover:text-cream"
-      >
-        <Settings size={16} />
-        Settings
-      </NavLink>
-      <button
-        onClick={out}
-        className="flex items-center gap-3 px-6 py-2 text-sm text-cream/80 hover:bg-sidehover hover:text-cream"
-      >
-        <LogOut size={16} />
-        Logout
-      </button>
+      <div className="owner-sidebar-footer">
+        <button type="button" className="owner-sidebar-logout" onClick={out}>
+          <LogOut size={16} />
+          Logout
+        </button>
+      </div>
     </div>
   );
   const blocked = !shop && !open_ok.includes(pathname);
@@ -162,7 +225,7 @@ export default function OwnerLayout() {
       </aside>
       {drawer && (
         <div className="md:hidden fixed inset-0 z-40 flex">
-          <div className="w-72 bg-side">{side}</div>
+          <div className="w-72 h-full bg-side">{side}</div>
           <div
             className="flex-1 bg-black/70"
             onClick={() => setDrawer(false)}

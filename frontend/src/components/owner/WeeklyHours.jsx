@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import {
   ALL_DAYS,
   MAX_SHIFTS_PER_DAY,
+  formatShiftDisplay,
   normalizeDayShifts,
 } from "../../utils/closedDays";
 import { to12Hour, from12Hour } from "../../utils/time";
@@ -10,6 +11,7 @@ import {
   Minus,
   Trash2,
   Clock,
+  ChevronDown,
   Copy,
   Check,
   AlertCircle,
@@ -43,6 +45,7 @@ export default function WeeklyHours({ schedule, onChange, error }) {
   // History stack for full flexibility to go back to previous state
   const [history, setHistory] = useState([]);
   const [notification, setNotification] = useState("");
+  const [expandedDay, setExpandedDay] = useState(null);
 
   const showNotification = (msg) => {
     setNotification(msg);
@@ -188,6 +191,7 @@ export default function WeeklyHours({ schedule, onChange, error }) {
       },
     });
     setMondayTimingAdded(true);
+    setExpandedDay("Mon");
     showNotification("Monday's timing configured successfully.");
   };
 
@@ -249,6 +253,7 @@ export default function WeeklyHours({ schedule, onChange, error }) {
       },
     });
     setVisibleDays((prev) => [...prev, nextDayToAdd]);
+    setExpandedDay(nextDayToAdd);
     showNotification(`Added ${nextDayToAdd}'s timing. Click Remove or Undo to revert.`);
   };
 
@@ -261,39 +266,49 @@ export default function WeeklyHours({ schedule, onChange, error }) {
 
   const showApplyToAllButton =
     (mondayTimingAdded || monHasValidTiming) && remainingDays.length > 0;
+  const openDayCount = ALL_DAYS.filter((day) => !schedule[day]?.closed).length;
+  const weeklyOffCount = ALL_DAYS.length - openDayCount;
+  const multiShiftDayCount = ALL_DAYS.filter(
+    (day) => !schedule[day]?.closed && getShifts(day).length > 1,
+  ).length;
 
   return (
-    <div className="space-y-4">
-      {/* Header & Quick Action Buttons */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-2 border-b border-khaki/30">
+    <div className="weekly-hours space-y-4">
+      <div className="weekly-hours-heading">
         <div>
-          <p className="label flex items-center gap-1.5 text-base">
-            <Calendar size={18} className="text-gold" />
-            Weekly Opening Hours &amp; Shifts
+          <p className="label flex items-center gap-1.5">
+            <Calendar size={16} />
+            Weekly overview
           </p>
-          <p className="text-xs text-coffee/70">
-            Configure flexible opening hours for all seven days. You can apply
-            Monday&apos;s timing to all days, add/remove days, or revert changes anytime.
+          <p>
+            Set regular hours for every day. Expand a day to edit its shifts.
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Undo / Back Sign Button */}
-          {history.length > 0 && (
-            <button
-              type="button"
-              className="p-1.5 rounded-lg border border-khaki/80 text-coffee bg-card/60 transition-all duration-200 hover:opacity-75 hover:bg-cream/50 active:scale-95 flex items-center justify-center shadow-xs"
-              onClick={handleUndo}
-              title="Undo previous action"
-              aria-label="Undo"
-            >
-              <Undo2 size={16} className="text-gold" />
-            </button>
-          )}
-
-
-
-
+        {history.length > 0 && (
+          <button
+            type="button"
+            className="weekly-undo-button"
+            onClick={handleUndo}
+            title="Undo previous action"
+            aria-label="Undo previous change"
+          >
+            <Undo2 size={15} />
+            Undo
+          </button>
+        )}
+      </div>
+      <div className="weekly-overview">
+        <div>
+          <span>Open days</span>
+          <strong>{openDayCount}</strong>
+        </div>
+        <div>
+          <span>Weekly off</span>
+          <strong>{weeklyOffCount}</strong>
+        </div>
+        <div className={multiShiftDayCount ? "has-multiple-shifts" : ""}>
+          <span>Multiple shifts</span>
+          <strong>{multiShiftDayCount}</strong>
         </div>
       </div>
 
@@ -316,53 +331,54 @@ export default function WeeklyHours({ schedule, onChange, error }) {
       )}
 
       {/* Days List */}
-      <div className="space-y-3">
-        {visibleDays.map((d) => {
+      <div className="weekly-days">
+        {ALL_DAYS.map((d) => {
           const shifts = getShifts(d);
           const closed = Boolean(schedule[d]?.closed);
           const isMonday = d === "Mon";
+          const isExpanded = expandedDay === d;
+          const shiftSummary = shifts.map(formatShiftDisplay).join(" · ");
 
           return (
             <div
               key={d}
-              className={`border rounded-xl p-3.5 transition-all ${
-                closed
-                  ? "border-khaki/50 bg-khaki/10 opacity-80"
-                  : isMonday
-                    ? "border-gold/60 bg-gold/5 shadow-sm"
-                    : "border-khaki/70 bg-card/40"
+              className={`weekly-day-row ${isExpanded ? "is-expanded" : ""} ${
+                closed ? "is-closed" : isMonday ? "is-primary" : ""
               }`}
             >
-              {/* Day Header Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-khaki/30">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`font-bold text-sm tracking-wide ${
-                      isMonday ? "text-gold" : "text-coffee"
-                    }`}
-                  >
+              <div className="weekly-day-header">
+                <button
+                  type="button"
+                  className="weekly-day-summary"
+                  aria-expanded={isExpanded}
+                  aria-controls={`weekly-hours-${d}`}
+                  onClick={() =>
+                    setExpandedDay((current) => current === d ? null : d)
+                  }
+                >
+                  <span className="weekly-day-name">
                     {d}
-                    {isMonday && (
-                      <span className="ml-1.5 text-[10px] font-normal px-1.5 py-0.5 rounded bg-gold/15 text-gold border border-gold/30">
-                        Primary Day
-                      </span>
-                    )}
+                    {isMonday && <span className="weekly-primary-day">Main</span>}
                   </span>
-
-                  {!closed ? (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-olive/15 text-olive font-medium border border-olive/20">
-                      Open &bull; {shifts.length}{" "}
-                      {shifts.length === 1 ? "shift" : "shifts"}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose/15 text-rose font-semibold border border-rose/30">
-                      Weekly Off / Closed
+                  <span className={`weekly-day-status ${closed ? "is-closed" : "is-open"}`}>
+                    {closed ? "Weekly off" : `Open · ${shifts.length} ${shifts.length === 1 ? "shift" : "shifts"}`}
+                  </span>
+                  {shifts.length > 1 && !closed && (
+                    <span className="weekly-multi-shift-badge">
+                      {shifts.length} shifts
                     </span>
                   )}
-                </div>
+                  <span className="weekly-day-hours">
+                    {closed ? "Closed" : shiftSummary}
+                  </span>
+                  <ChevronDown
+                    className={`weekly-day-chevron ${isExpanded ? "is-expanded" : ""}`}
+                    size={16}
+                    aria-hidden="true"
+                  />
+                </button>
 
-                {/* Day Action Buttons */}
-                <div className="flex items-center gap-2">
+                <div className="weekly-day-actions">
                   {/* Step 1: Add Monday's Timing Button */}
                   {isMonday && !mondayTimingAdded && !closed && (
                     <button
@@ -376,7 +392,7 @@ export default function WeeklyHours({ schedule, onChange, error }) {
                     </button>
                   )}
 
-                  {!closed && shifts.length < MAX_SHIFTS_PER_DAY && (
+                  {!closed && isExpanded && shifts.length < MAX_SHIFTS_PER_DAY && (
                     <button
                       type="button"
                       onClick={() => addShift(d)}
@@ -431,8 +447,13 @@ export default function WeeklyHours({ schedule, onChange, error }) {
               </div>
 
               {/* Shifts Body */}
-              {!closed ? (
-                <div className="space-y-2.5 pt-3">
+              <div
+                id={`weekly-hours-${d}`}
+                className="weekly-day-editor"
+                hidden={!isExpanded}
+              >
+                {!closed ? (
+                    <div className="space-y-2.5">
                   {shifts.map((s, idx) => {
                     const o = to12Hour(s.open);
                     const c = to12Hour(s.close);
@@ -612,21 +633,19 @@ export default function WeeklyHours({ schedule, onChange, error }) {
                       </div>
                     );
                   })}
-                </div>
-              ) : (
-                <div className="pt-2 text-xs text-coffee/60 italic flex items-center justify-between">
-                  <span>
-                    Shop is marked as Weekly Off on this day.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => toggleWeeklyOff(d)}
-                    className="text-xs text-olive font-semibold hover:underline"
-                  >
-                    Click to Open &rarr;
-                  </button>
-                </div>
-              )}
+                    </div>
+                ) : (
+                  <div className="weekly-closed-note">
+                    <span>Shop is marked as Weekly Off on this day.</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleWeeklyOff(d)}
+                    >
+                      Click to Open &rarr;
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -634,12 +653,15 @@ export default function WeeklyHours({ schedule, onChange, error }) {
 
       {/* Manual Day Addition Area if days remain unadded */}
       {remainingDays.length > 0 && (
-        <div className="p-3 rounded-xl border border-dashed border-khaki/80 bg-cream/20 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-coffee/80">
-            <span className="font-semibold">{remainingDays.length}</span> days
-            remaining to configure ({remainingDays.join(", ")}).
+        <div className="weekly-quick-actions">
+          <div>
+            <span>Quick setup</span>
+            <small>
+              {remainingDays.length} day{remainingDays.length === 1 ? "" : "s"} available
+              to configure together
+            </small>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="weekly-quick-buttons">
             <button
               type="button"
               onClick={handleAddNextDay}

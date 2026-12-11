@@ -47,8 +47,12 @@ export default function CustomerLayout() {
   return (
     <div className="md:flex min-h-screen gap-0">
       <aside className="hidden md:flex flex-col w-64 shrink-0 bg-side py-8 sticky top-0 h-screen overflow-y-auto">
-        <div className="font-serif text-2xl text-cream px-6 mb-10">
-          Barber Queue
+        <div className="sidebar-brand-lockup px-6 mb-10">
+          <img
+            src="/assets/barber-queue-logo-inverse.svg"
+            alt="Barber Queue"
+            className="sidebar-brand-logo"
+          />
         </div>
         <nav className="flex-1">
           {main.map(([t, l, I, e]) => (

@@ -1,5 +1,19 @@
   import { useState } from "react";
-import { Plus, Pencil, Trash2, Layers3 } from "lucide-react";
+  import {
+    CalendarDays,
+    CheckCircle2,
+    Clock3,
+    Layers3,
+    Pause,
+    Pencil,
+    Play,
+    Plus,
+    Search,
+    Scissors,
+    Trash2,
+    Users,
+    Wallet,
+  } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useOwner } from "../../hooks/useOwnerStore";
 import {
@@ -22,6 +36,8 @@ export default function Services() {
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [availabilityMessage, setAvailabilityMessage] = useState("");
   const [availabilityError, setAvailabilityError] = useState("");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const openAvailability = async (service) => {
     setAvailability(service);
     setAvailabilityDate("");
@@ -78,6 +94,16 @@ export default function Services() {
     Object.values(queues)
       .flatMap(activeOf)
       .filter((e) => e.service === id).length;
+  const enabledCount = services.filter((service) => service.enabled).length;
+  const disabledCount = services.length - enabledCount;
+  const visibleServices = services.filter((service) => {
+    const matchesQuery = service.name.toLowerCase().includes(query.trim().toLowerCase());
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "enabled" && service.enabled) ||
+      (statusFilter === "disabled" && !service.enabled);
+    return matchesQuery && matchesStatus;
+  });
   const toggle = (s) => {
     if (s.enabled && queued(s.id)) return setWarn({ s, kind: "disable" });
     up("services", (l) =>
@@ -112,17 +138,18 @@ export default function Services() {
     }
   };
   return (
-    <>
+    <div className="owner-services-page">
       <PageHead
         title="Services"
         sub="Disabling a service blocks new bookings only. Customers already in a queue stay."
         action={
-          <div className="flex flex-wrap gap-2">
+          <div className="owner-services-page-actions">
             <Link className="btn-ghost" to="/owner/all-services">
               <Layers3 size={16} />
               All shop services
             </Link>
             <button
+              type="button"
               className="btn"
               onClick={() => setEdit({ name: "", price: "", duration: "" })}
             >
@@ -132,119 +159,247 @@ export default function Services() {
           </div>
         }
       />
-      {!services.length ? (
-        <Empty title="No services" text="Add services customers can book." />
-      ) : (
-        <div className="border-t border-khaki">
-          {services.map((s) => (
-            <div
-              key={s.id}
-              className="flex flex-wrap items-center justify-between gap-3 py-4 border-b border-khaki"
+      <section className="owner-services-summary" aria-label="Service summary">
+        <article>
+          <span><Scissors size={18} /></span>
+          <div><p>Total services</p><strong>{services.length.toLocaleString("en-IN")}</strong></div>
+        </article>
+        <article>
+          <span><CheckCircle2 size={18} /></span>
+          <div><p>Enabled</p><strong>{enabledCount.toLocaleString("en-IN")}</strong></div>
+        </article>
+        <article>
+          <span><Pause size={18} /></span>
+          <div><p>Disabled</p><strong>{disabledCount.toLocaleString("en-IN")}</strong></div>
+        </article>
+      </section>
+      <section className="owner-services-toolbar" aria-label="Filter services">
+        <label className="owner-services-search">
+          <Search size={17} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search services..."
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Search services"
+          />
+        </label>
+        <div className="owner-services-status-filter" role="group" aria-label="Filter by status">
+          {[
+            ["all", "All", services.length],
+            ["enabled", "Enabled", enabledCount],
+            ["disabled", "Disabled", disabledCount],
+          ].map(([value, label, count]) => (
+            <button
+              type="button"
+              key={value}
+              className={statusFilter === value ? "is-active" : ""}
+              aria-pressed={statusFilter === value}
+              onClick={() => setStatusFilter(value)}
             >
-              <div>
-                <b className="text-lg">{s.name}</b>
-                <p className="text-sm text-coffee/70">
-                  ₹{s.price} · {s.duration} min ·{" "}
-                  {barbers.filter((b) => b.services.includes(s.id)).length}{" "}
-                  barber(s) · {queued(s.id)} in queue
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <StatusBadge s={s.enabled ? "Enabled" : "Disabled"} />
-                <button className="text-sm underline" onClick={() => toggle(s)}>
-                  {s.enabled ? "Disable" : "Enable"}
-                </button>
-                <button className="text-sm underline" onClick={() => openAvailability(s)}>
-                  Manage Availability
-                </button>
-                <button aria-label="Edit" onClick={() => setEdit({ ...s })}>
-                  <Pencil size={16} />
-                </button>
-                <button
-                  aria-label="Delete"
-                  onClick={() => setWarn({ s, kind: "delete" })}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
+              {label}<span>{count}</span>
+            </button>
           ))}
         </div>
+      </section>
+      {!services.length ? (
+        <div className="owner-services-empty">
+          <Empty title="No services yet" text="Add services customers can book." />
+        </div>
+      ) : !visibleServices.length ? (
+        <div className="owner-services-empty">
+          <Empty
+            title="No matching services"
+            text="Try another search or status filter."
+            action={
+              <button
+                type="button"
+                className="btn-ghost mt-4"
+                onClick={() => {
+                  setQuery("");
+                  setStatusFilter("all");
+                }}
+              >
+                Clear filters
+              </button>
+            }
+          />
+        </div>
+      ) : (
+        <section className="owner-services-list" aria-label="Shop services">
+          {visibleServices.map((s) => {
+            const assignedBarbers = barbers.filter((b) => b.services.includes(s.id)).length;
+            const queueCount = queued(s.id);
+            return (
+              <article key={s.id} className="owner-service-card">
+                <div className="owner-service-card-main">
+                  <div className="owner-service-title">
+                    <span className="owner-service-icon"><Scissors size={17} /></span>
+                    <div>
+                      <h2>{s.name}</h2>
+                      <StatusBadge s={s.enabled ? "Enabled" : "Disabled"} />
+                    </div>
+                  </div>
+                  <div className="owner-service-facts">
+                    <div>
+                      <span><Wallet size={14} /> Price</span>
+                      <strong>₹{Number(s.price).toLocaleString("en-IN")}</strong>
+                    </div>
+                    <div>
+                      <span><Clock3 size={14} /> Duration</span>
+                      <strong>{s.duration} min</strong>
+                    </div>
+                    <div>
+                      <span><Users size={14} /> Barbers</span>
+                      <strong>{assignedBarbers}</strong>
+                    </div>
+                    <div>
+                      <span><Layers3 size={14} /> In queue</span>
+                      <strong>{queueCount}</strong>
+                    </div>
+                  </div>
+                </div>
+                <div className="owner-service-actions" aria-label={`${s.name} actions`}>
+                  <button
+                    type="button"
+                    className={s.enabled ? "is-warning" : "is-positive"}
+                    aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name}`}
+                    title={s.enabled ? "Disable service" : "Enable service"}
+                    onClick={() => toggle(s)}
+                  >
+                    {s.enabled ? <Pause size={16} /> : <Play size={16} />}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Manage availability for ${s.name}`}
+                    title="Manage availability"
+                    onClick={() => openAvailability(s)}
+                  >
+                    <CalendarDays size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Edit ${s.name}`}
+                    title="Edit service"
+                    onClick={() => setEdit({ ...s })}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="is-danger"
+                    aria-label={`Delete ${s.name}`}
+                    title="Delete service"
+                    onClick={() => setWarn({ s, kind: "delete" })}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
       )}
       {edit && (
         <Modal
           title={edit.id ? "Edit service" : "Add service"}
+          subtitle="Set the service name, price and estimated duration."
+          size="compact"
+          closeLabel="Cancel"
           onClose={() => setEdit(null)}
+          panelClassName="owner-service-modal"
           actions={
-            <button className="btn" onClick={save}>
+            <button type="button" className="btn" onClick={save}>
               Save
             </button>
           }
         >
-          <input name="name" aria-label="Name"
-            className="input"
-            placeholder="Name"
-            value={edit.name}
-            onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-          />
-          <input name="price" max="100000" aria-label="Price (₹)"
-            className="input"
-            type="number"
-            min="0"
-            step="1"
-            placeholder="Price (₹)"
-            value={edit.price}
-            onChange={(e) =>
-              setEdit({
-                ...edit,
-                price:
-                  e.target.value === ""
-                    ? ""
-                    : Math.max(0, Number(e.target.value)),
-              })
-            }
-          />
-          <input name="durationMin" max="600" aria-label="Duration (min)"
-            className="input"
-            type="number"
-            min="1"
-            step="1"
-            placeholder="Duration (min)"
-            value={edit.duration}
-            onChange={(e) =>
-              setEdit({
-                ...edit,
-                duration:
-                  e.target.value === ""
-                    ? ""
-                    : Math.max(1, Number(e.target.value)),
-              })
-            }
-          />
-          {edit.err && <p className="text-rose">{edit.err}</p>}
+          <div className="owner-service-form">
+            <label>
+              Service name
+              <input
+                className="input"
+                placeholder="e.g. Classic haircut"
+                value={edit.name}
+                onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+              />
+            </label>
+            <div className="owner-service-form-row">
+              <label>
+                Price (₹)
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="Price"
+                  value={edit.price}
+                  onChange={(e) =>
+                    setEdit({
+                      ...edit,
+                      price:
+                        e.target.value === ""
+                          ? ""
+                          : Math.max(0, Number(e.target.value)),
+                    })
+                  }
+                />
+              </label>
+              <label>
+                Duration (minutes)
+                <input
+                  className="input"
+                  type="number"
+                  min="1"
+                  step="1"
+                  placeholder="Duration"
+                  value={edit.duration}
+                  onChange={(e) =>
+                    setEdit({
+                      ...edit,
+                      duration:
+                        e.target.value === ""
+                          ? ""
+                          : Math.max(1, Number(e.target.value)),
+                    })
+                  }
+                />
+              </label>
+            </div>
+            {edit.err && <p className="text-rose">{edit.err}</p>}
+          </div>
         </Modal>
       )}
       {availability && (
         <Modal
           title={`Manage availability: ${availability.name}`}
+          subtitle="Mark unavailable dates and review existing exceptions."
+          size="standard"
           onClose={() => setAvailability(null)}
-          actions={<button className="btn" disabled={availabilityBusy} onClick={saveAvailability}>{availabilityBusy ? "Saving..." : "Save date"}</button>}
+          panelClassName="owner-service-modal"
+          actions={<button type="button" className="btn" disabled={availabilityBusy} onClick={saveAvailability}>{availabilityBusy ? "Saving..." : "Save date"}</button>}
         >
-          <div className="space-y-3">
-            <input name="availabilityDate" min={new Date().toLocaleDateString("en-CA")} aria-label="Availability date" className="input" type="date" value={availabilityDate} onChange={(e) => setAvailabilityDate(e.target.value)} />
-            <input name="optionalReason" aria-label="Optional reason" className="input" placeholder="Optional reason" maxLength={255} value={availabilityReason} onChange={(e) => setAvailabilityReason(e.target.value)} />
+          <div className="owner-service-availability-form">
+            <label>
+              Unavailable date
+              <input className="input" type="date" value={availabilityDate} onChange={(e) => setAvailabilityDate(e.target.value)} />
+            </label>
+            <label>
+              Reason <span>(optional)</span>
+              <input className="input" placeholder="Add a note" maxLength={255} value={availabilityReason} onChange={(e) => setAvailabilityReason(e.target.value)} />
+            </label>
             {availabilityMessage && <p className="text-sm text-olive" role="status">{availabilityMessage}</p>}
             {availabilityError && <p className="text-sm text-rose" role="alert">{availabilityError}</p>}
-            <div className="border-t border-khaki pt-3">
-              <b>Unavailable dates</b>
-              {availabilityBusy && !availabilityRows.length ? <p className="text-sm mt-2">Loading dates...</p> : availabilityRows.length ? (
+            <div className="owner-service-availability-list">
+              <h4>Unavailable dates</h4>
+              {availabilityBusy && !availabilityRows.length ? <p className="mt-2">Loading dates...</p> : availabilityRows.length ? (
                 <ul className="mt-2 space-y-2">
                   {availabilityRows.map((row) => <li key={row.id} className="flex justify-between gap-3 text-sm">
                     <span>{row.date}{row.reason ? ` · ${row.reason}` : ""}</span>
-                    <button className="underline" disabled={availabilityBusy} onClick={() => removeAvailability(row)}>Remove</button>
+                    <button type="button" disabled={availabilityBusy} onClick={() => removeAvailability(row)}>Remove</button>
                   </li>)}
                 </ul>
-              ) : <p className="text-sm mt-2 text-coffee/70">No unavailable dates.</p>}
+              ) : <p className="mt-2">No unavailable dates.</p>}
             </div>
           </div>
         </Modal>
@@ -256,9 +411,12 @@ export default function Services() {
               ? `Disable ${warn.s.name}?`
               : `Delete ${warn.s.name}?`
           }
+          subtitle="Review the effect on existing queue entries before proceeding."
+          size="compact"
           onClose={() => setWarn(null)}
           actions={
             <button
+              type="button"
               className="btn !bg-rose"
               onClick={() => {
                 up("services", (l) =>
@@ -289,6 +447,6 @@ export default function Services() {
           )}
         </Modal>
       )}
-    </>
+    </div>
   );
 }

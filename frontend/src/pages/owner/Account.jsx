@@ -2,71 +2,94 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { useAuth } from "../../hooks/useAuth";
-import { PageHead, Empty, StatusBadge } from "../../components/common/ui";
+import {
+  PageHead,
+  Empty,
+  StatusBadge,
+  Pagination,
+} from "../../components/common/ui";
+import usePagination from "../../hooks/usePagination";
 import { relativeTime } from "../../utils/relativeTime";
-import { Trash2 } from "lucide-react";
+import { Bell, Check, Hourglass, Trash2, XCircle } from "lucide-react";
 export function Notifications() {
   const { notifications, removeNotification } = useOwner();
-  const bar = {
-    ok: "border-l-olive",
-    info: "border-l-brass",
-    warn: "border-l-brass",
-    alert: "border-l-rose",
+  const notificationPagination = usePagination(notifications);
+  const notificationIcons = {
+    ok: Check,
+    info: Bell,
+    warn: Hourglass,
+    alert: XCircle,
   };
   return (
-    <>
-      <PageHead title="Notifications" />
+    <div className="owner-notifications-page">
+      <PageHead
+        title="Notifications"
+        sub="Updates about your shop, bookings, and customer activity."
+      />
       {!notifications.length ? (
         <Empty title="All caught up" text="No notifications." />
       ) : (
-        notifications.map((n) => (
-          <div
-            key={n.id}
-            className={`py-4 pl-3 border-b border-khaki border-l-2 flex justify-between gap-3 ${bar[n.tone]}`}
-          >
-            <div>
-              <p>{n.text}</p>
-              <p className="text-xs text-coffee/60">
-                {relativeTime(n.createdAt || n.time)}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="text-coffee/50 hover:text-rose"
-              title="Delete notification"
-              onClick={() => removeNotification(n.id)}
-            >
-              <Trash2 size={16} />
-            </button>
-          </div>
-        ))
+        <div className="owner-notification-list">
+          {notificationPagination.pageItems.map((n) => {
+            const Icon = notificationIcons[n.tone] || Bell;
+            return (
+              <article
+                key={n.id}
+                className={`owner-notification-row tone-${n.tone || "info"}`}
+              >
+                <span className="owner-notification-icon">
+                  <Icon size={18} aria-hidden="true" />
+                </span>
+                <div className="owner-notification-copy">
+                  <p>{n.text}</p>
+                  <time className="owner-notification-date">
+                    {relativeTime(n.createdAt || n.time)}
+                  </time>
+                </div>
+                <button
+                  type="button"
+                  className="owner-notification-delete"
+                  title="Delete notification"
+                  aria-label="Delete notification"
+                  onClick={() => removeNotification(n.id)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </article>
+            );
+          })}
+          {notificationPagination.pagination && (
+            <Pagination {...notificationPagination.pagination} />
+          )}
+        </div>
       )}
-    </>
+    </div>
   );
 }
 export function Profile() {
   const { owner, shop, up } = useOwner();
-  const [d, setD] = useState(owner);
+  const [d, setD] = useState(null);
   const [ok, setOk] = useState(false);
+  const profile = d || owner || { name: "", email: "", mobile: "" };
   return (
     <>
       <PageHead title="Owner profile" />
       <div className="max-w-lg space-y-3">
         <input name="name" aria-label="Name"
           className="input"
-          value={d.name}
+          value={profile.name || ""}
           onChange={(e) => {
-            setD({ ...d, name: e.target.value });
+            setD({ ...profile, name: e.target.value });
             setOk(false);
           }}
         />
-        <input name="email" aria-label="Email" className="input" value={d.email} disabled />
+        <input name="email" aria-label="Email" className="input" value={profile.email || ""} disabled />
         <input name="mobileNumber" aria-label="Mobile number"
           className="input"
           placeholder="Mobile number"
-          value={d.mobile}
+          value={profile.mobile || ""}
           onChange={(e) => {
-            setD({ ...d, mobile: e.target.value });
+            setD({ ...profile, mobile: e.target.value });
             setOk(false);
           }}
         />
@@ -76,12 +99,12 @@ export function Profile() {
         </div>
         <div className="text-sm">
           Associated shop:{" "}
-          <b>{shop.status === "none" ? "None yet" : shop.name}</b>
+          <b>{!shop || shop.status === "none" ? "None yet" : shop.name || "Shop"}</b>
         </div>
         <button
           className="btn"
           onClick={() => {
-            up("owner", d);
+            up("owner", profile);
             setOk(true);
           }}
         >

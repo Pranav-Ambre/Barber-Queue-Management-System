@@ -8,7 +8,7 @@ import { notifyError, notifySuccess } from "../../utils/toast";
 
 const money = (n) => `₹${Number(n || 0)}`;
 
-function Section({ title, to, linkText, rows, render }) {
+function Section({ title, to, linkText, rows, render, loading, error }) {
   return (
     <section className="border border-khaki p-5">
       <div className="flex items-baseline justify-between gap-3 mb-2">
@@ -16,7 +16,13 @@ function Section({ title, to, linkText, rows, render }) {
         <Link to={to} className="underline text-sm">{linkText}</Link>
       </div>
       {!rows.length ? (
-        <p className="text-sm text-coffee/60">Nothing here yet.</p>
+        <p className="text-sm text-coffee/60">
+          {loading
+            ? "Loading recent records..."
+            : error
+              ? "Recent records unavailable."
+              : "Nothing here yet."}
+        </p>
       ) : (
         rows.map((row) => (
           <div key={row.id} className="py-3 border-t border-khaki text-sm flex justify-between gap-3">
@@ -29,10 +35,19 @@ function Section({ title, to, linkText, rows, render }) {
 }
 
 export default function Profile() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [data, setData] = useState(() => {
+    try {
+      const user = JSON.parse(sessionStorage.getItem("user") || "null");
+      return user ? { user, recent: {} } : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => !data);
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [name, setName] = useState(() => data?.user?.name || "");
+  const [phone, setPhone] = useState(() => data?.user?.phone || "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -42,9 +57,15 @@ export default function Profile() {
         setData(result);
         setName(result.user.name || "");
         setPhone(result.user.phone || "");
+        setLoadError("");
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() =>
+        setLoadError("Could not refresh your profile and recent activity."),
+      )
+      .finally(() => {
+        setLoading(false);
+        setActivityLoading(false);
+      });
   }, []);
 
   const save = async (event) => {
@@ -57,7 +78,15 @@ export default function Profile() {
       setData((d) => ({ ...d, user: result.user }));
       setPhone(result.user.phone || "");
       const stored = JSON.parse(sessionStorage.getItem("user") || "null");
-      if (stored) sessionStorage.setItem("user", JSON.stringify({ ...stored, name: result.user.name }));
+      if (stored)
+        sessionStorage.setItem(
+          "user",
+          JSON.stringify({
+            ...stored,
+            name: result.user.name,
+            phone: result.user.phone || "",
+          }),
+        );
       notifySuccess("Profile saved.");
     } catch {
       /* the api layer already showed the server's message */
@@ -72,6 +101,11 @@ export default function Profile() {
 
   return (
     <div className="fade max-w-5xl">
+      {loadError && (
+        <p className="text-sm text-rose mb-4" role="alert">
+          {loadError}
+        </p>
+      )}
       <p className="label">Account</p>
       <h1 className="text-5xl mb-6">Profile</h1>
       <form onSubmit={save} className="grid md:grid-cols-2 gap-4 max-w-3xl mb-10">
@@ -101,22 +135,22 @@ export default function Profile() {
       </form>
 
       <div className="grid md:grid-cols-2 gap-6">
-        <Section title="Recent bookings" to="/app/bookings" linkText="View all" rows={recent.bookings || []}
+        <Section title="Recent bookings" to="/app/bookings" linkText="View all" rows={recent.bookings || []} loading={activityLoading} error={!!loadError}
           render={(b) => (<>
             <span><b>{b.shop}</b><br /><small>{b.barber} · Token {b.token || "-"} · {b.date}</small></span>
             <Badge tone={b.status === "Completed" ? "ok" : b.status === "Cancelled" ? "alert" : "info"}>{b.status}</Badge>
           </>)} />
-        <Section title="Recent payments" to="/app/payments" linkText="View all" rows={recent.payments || []}
+        <Section title="Recent payments" to="/app/payments" linkText="View all" rows={recent.payments || []} loading={activityLoading} error={!!loadError}
           render={(p) => (<>
             <span><b>{p.shop}</b><br /><small>{relativeTime(p.date)}{p.refundStatus ? ` · refund ${p.refundStatus}` : ""}</small></span>
             <span className="text-right"><b>{money(p.amount)}</b><br /><small>{p.status.replace("_", " ")}</small></span>
           </>)} />
-        <Section title="Recent complaints" to="/app/complaints" linkText="View all" rows={recent.complaints || []}
+        <Section title="Recent complaints" to="/app/complaints" linkText="View all" rows={recent.complaints || []} loading={activityLoading} error={!!loadError}
           render={(c) => (<>
             <span><b>{c.subject || c.issueType}</b><br /><small>{c.shop} · {relativeTime(c.date)}</small></span>
             <Badge tone={c.status === "resolved" ? "ok" : "info"}>{c.status}</Badge>
           </>)} />
-        <Section title="Recent reviews" to="/app/reviews" linkText="View all" rows={recent.reviews || []}
+        <Section title="Recent reviews" to="/app/reviews" linkText="View all" rows={recent.reviews || []} loading={activityLoading} error={!!loadError}
           render={(r) => (<>
             <span><b>{r.shop}</b><br /><small>{r.text || "No comment"}</small></span>
             <b>{r.rating}/5</b>

@@ -29,12 +29,14 @@ export function createAccessToken(user, secret = process.env.JWT_SECRET) {
       ...(user.permissions ? { permissions: user.permissions } : {}),
     },
     secret,
-    { expiresIn: "20m" },
+    { expiresIn: "60m" },
   );
 }
 
 export function validateAuthEnvironment(env = process.env) {
   if (env.ALLOW_DEV_OTP === "true" && env.NODE_ENV !== "development") {
-    throw new Error("ALLOW_DEV_OTP=true is only permitted when NODE_ENV=development.");
+    throw new Error(
+      "ALLOW_DEV_OTP=true is only permitted when NODE_ENV=development.",
+    );
   }
 }

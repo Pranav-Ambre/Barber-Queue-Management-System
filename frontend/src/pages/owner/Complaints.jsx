@@ -72,7 +72,7 @@ export default function OwnerComplaints() {
     <>
       <PageHead
         title="Complaints"
-        sub="Complaints customers made about staff at your shop."
+        sub="Complaints customers submitted about your shop and staff."
       />
       {error && <p className="text-sm text-rose mb-4" role="alert">{error}</p>}
       {message && <p className="text-sm text-olive mb-4" role="status">{message}</p>}
@@ -92,7 +92,7 @@ export default function OwnerComplaints() {
               <span>
                 <b>{complaint.subject || complaint.issueType}</b>
                 <span className="block text-sm text-coffee/70">
-                  {complaint.customerName} · About {complaint.targetName || "staff"} · {complaint.issueType} · {relativeTime(complaint.createdAt)}
+                  {complaint.customerName} · About {complaint.targetName || "the shop"} · {complaint.issueType} · {relativeTime(complaint.createdAt)}
                 </span>
               </span>
               <StatusBadge s={complaint.status} />
@@ -103,9 +103,13 @@ export default function OwnerComplaints() {
       {selected && (
         <Modal
           title={selected.subject || "Complaint details"}
+          subtitle="Customer report and resolution controls."
+          size="standard"
           onClose={() => setSelected(null)}
           actions={
-            selected.status === "Resolved" || selected.status === "Closed" ? null : (
+            selected.targetType !== "staff" ||
+            selected.status === "Resolved" ||
+            selected.status === "Closed" ? null : (
               <div className="flex gap-2">
                 {selected.status !== "In Progress" && (
                   <button className="btn-ghost" disabled={busy} onClick={() => updateStatus(selected, "investigating")}>
@@ -124,9 +128,14 @@ export default function OwnerComplaints() {
             <p><b>Complaint ID:</b> {selected.id}</p>
             <p><b>Customer:</b> {selected.customerName}</p>
             <p><b>Issue type:</b> {selected.issueType}</p>
-            <p><b>About staff member:</b> {selected.targetName || "Staff member"}</p>
+            <p><b>About:</b> {selected.targetName || "the shop"}</p>
             <p><b>Status:</b> {selected.status}</p>
             <p><b>Submitted:</b> {relativeTime(selected.createdAt)}</p>
+            {selected.targetType !== "staff" && (
+              <p className="border border-khaki bg-mist/40 p-3 text-coffee/70">
+                Complaints about the shop owner are visible here; the platform team manages their resolution.
+              </p>
+            )}
             <div>
               <b>Description</b>
               <p className="mt-1 whitespace-pre-wrap">{selected.description}</p>

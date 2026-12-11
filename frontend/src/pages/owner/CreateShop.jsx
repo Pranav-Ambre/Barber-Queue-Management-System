@@ -8,7 +8,9 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-  Store,
+  Check,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { PageHead } from "../../components/common/ui";
@@ -50,6 +52,31 @@ const POLICIES = [
   "Refund",
   "Queue",
 ];
+const WIZARD_STEPS = [
+  { title: "Basic Details", summary: "Profile, location & photos" },
+  { title: "Hours & Calendar", summary: "Weekly hours & closures" },
+  { title: "Barbers", summary: "Profiles & availability" },
+  { title: "Services", summary: "Offerings & pricing" },
+  { title: "Payments & Policies", summary: "Payment setup & terms" },
+  { title: "Team & Review", summary: "Manager & final review" },
+];
+const stepForError = (key) => {
+  if (["name", "contact", "address", "loc", "photos"].includes(key)) return 1;
+  if (key === "hours") return 2;
+  if (
+    ["barbers", "barberServices", "queueLimit", "barberPhone", "barberEmail", "barberAge"].includes(key) ||
+    key.startsWith("barber-")
+  ) return 3;
+  if (key === "svc") return 4;
+  if (key === "pol") return 5;
+  return 6;
+};
+const ReviewItem = ({ label, children }) => (
+  <div className="create-wizard-review-item">
+    <dt>{label}</dt>
+    <dd>{children}</dd>
+  </div>
+);
 const newBarber = () => ({
   id: crypto.randomUUID(),
   name: "",
@@ -71,6 +98,7 @@ export default function CreateShop() {
   const { submitShop, owner } = useOwner();
   const [errs, setErrs] = useState({});
   const [saving, setSaving] = useState(false);
+  const [step, setStep] = useState(1);
   const [f, setF] = useState({
     name: "",
     contact: "",
@@ -244,6 +272,7 @@ export default function CreateShop() {
     }
     setErrs(x);
     if (Object.keys(x).length) {
+      setStep(stepForError(Object.keys(x)[0]));
       notifyError(
         Object.values(x)[0] || "Please correct the highlighted fields.",
       );
@@ -326,20 +355,36 @@ export default function CreateShop() {
       setSaving(false);
     }
   };
+  const handleWizardSubmit = (e) => {
+    if (step < WIZARD_STEPS.length) {
+      e.preventDefault();
+      setStep((current) => Math.min(current + 1, WIZARD_STEPS.length));
+      return;
+    }
+    submit(e);
+  };
   const Err = ({ k }) =>
     errs[k] ? <p className="text-sm text-rose mt-1">{errs[k]}</p> : null;
-  const H = ({ n, t }) => (
-    <h2 className="create-section-heading">
-      <span className="create-section-number">{n}</span>
-      <span>{t}</span>
+  const H = ({ n, t, id }) => (
+    <h2 id={id} className="create-wizard-heading">
+      <span className="text-gold">{n}</span> {t}
     </h2>
   );
   return (
-    <form onSubmit={submit} noValidate className="create-shop-form">
-      <div className="create-header">
-        <p className="create-kicker">
-          <Store size={15} />
-          SHOP OWNER WORKSPACE
+    <form
+      onSubmit={handleWizardSubmit}
+      noValidate
+      className="create-shop-form create-shop-wizard"
+    >
+      <PageHead
+        title="Create your shop"
+        sub="Everything marked required must be filled before you can submit."
+      />
+      <div className="create-intro">
+        <p className="label">OWNER WORKSPACE</p>
+        <p className="text-sm text-coffee/70 mt-2">
+          Build your shop profile once. Admin will review the complete
+          submission before it becomes visible to customers.
         </p>
         <PageHead
           title="Create your shop"
@@ -358,9 +403,42 @@ export default function CreateShop() {
           </p>
         </div>
       </div>
-      <H n="01" t="Basics" />
-      <div className="create-card grid gap-5 md:grid-cols-2">
-        <div>
+      <nav className="create-wizard-progress" aria-label="Shop setup progress">
+        {WIZARD_STEPS.map((item, index) => {
+          const number = index + 1;
+          const completed = number < step;
+          return (
+            <button
+              key={item.title}
+              type="button"
+              className={`create-wizard-progress-step ${number === step ? "is-current" : ""} ${completed ? "is-complete" : ""}`}
+              disabled={number >= step}
+              aria-current={number === step ? "step" : undefined}
+              onClick={() => setStep(number)}
+            >
+              <span className="create-wizard-step-marker">
+                {completed ? <Check size={15} /> : `0${number}`}
+              </span>
+              <span className="create-wizard-step-copy">
+                <small>STEP 0{number}</small>
+                <strong>{item.title}</strong>
+              </span>
+              {index < WIZARD_STEPS.length - 1 && (
+                <span className="create-wizard-step-connector" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 1}
+        aria-labelledby="create-step-basic"
+      >
+      <H n="01" t="Basic Details" id="create-step-basic" />
+      <div className="create-card space-y-3">
+        <div className="create-wizard-field-grid">
+          <div>
           <input
             name="shopName"
             aria-label="Shop name"
@@ -370,11 +448,8 @@ export default function CreateShop() {
             onChange={(e) => set("name", e.target.value)}
           />
           <Err k="name" />
-        </div>
-        <div>
-          <label className="create-field-label" htmlFor="shop-contact">
-            Contact number <span>Required · 10 digits</span>
-          </label>
+          </div>
+          <div>
           <input
             id="shop-contact"
             className="input"
@@ -385,6 +460,7 @@ export default function CreateShop() {
             onChange={(e) => set("contact", e.target.value.replace(/\D/g, ""))}
           />
           <Err k="contact" />
+          </div>
         </div>
         <div className="md:col-span-2">
           <label className="create-field-label" htmlFor="shop-description">
@@ -400,7 +476,7 @@ export default function CreateShop() {
           />
         </div>
       </div>
-      <H n="02" t="Address and location" />
+      <h3 className="create-wizard-subheading">Shop location</h3>
       <div className="create-card">
         <LocationPicker
           address={f.address}
@@ -410,7 +486,7 @@ export default function CreateShop() {
           error={errs.address || errs.loc}
         />
       </div>
-      <H n="03" t="Photos" />
+      <h3 className="create-wizard-subheading">Shop photos</h3>
       <div className="create-card">
         <PhotoUploader
           photos={photos}
@@ -418,7 +494,13 @@ export default function CreateShop() {
           error={errs.photos}
         />
       </div>
-      <H n="04" t="Hours and team" />
+      </section>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 2}
+        aria-labelledby="create-step-hours"
+      >
+      <H n="02" t="Hours & Calendar" id="create-step-hours" />
       <div className="create-card">
         <WeeklyHours
           schedule={schedule}
@@ -444,6 +526,19 @@ export default function CreateShop() {
             })
           }
         />
+      </div>
+      </section>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 3}
+        aria-labelledby="create-step-barbers"
+      >
+      <H n="03" t="Barbers" id="create-step-barbers" />
+      <div className="create-card">
+        <p className="create-wizard-hint">
+          You can return here after adding services in Step 4 to update each
+          barber's service assignments.
+        </p>
         <div className="mt-6 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -729,7 +824,13 @@ export default function CreateShop() {
           <Err k="queueLimit" />
         </div>
       </div>
-      <H n="05" t="Services" />
+      </section>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 4}
+        aria-labelledby="create-step-services"
+      >
+      <H n="04" t="Services" id="create-step-services" />
       <div className="create-card space-y-3">
         <div className="space-y-2">
           {svc.map((s, i) => (
@@ -843,16 +944,23 @@ export default function CreateShop() {
           <Err k="svc" />
         </div>
       </div>
-      <H n="06" t="Payment setup" />
+      </section>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 5}
+        aria-labelledby="create-step-payment"
+      >
+      <H n="05" t="Payments & Policies" id="create-step-payment" />
       <div className="create-card space-y-3">
+        <h3 className="create-wizard-subheading">Payment setup</h3>
         <p className="text-sm text-coffee/70">
           After your shop is approved, upload your original UPI QR image from
           the Payments section. Customers will see that exact QR image before
           submitting a payment.
         </p>
       </div>
-      <H n="07" t="Shop policies" />
-      <div className="create-card grid gap-4 md:grid-cols-2">
+      <h3 className="create-wizard-subheading">Shop policies</h3>
+      <div className="create-card space-y-3">
         {POLICIES.map((p) => (
           <label key={p} className="block text-sm">
             {p} policy
@@ -869,7 +977,13 @@ export default function CreateShop() {
           <Err k="pol" />
         </div>
       </div>
-      <H n="08" t="Shop Co-Owner / Manager (Optional)" />
+      </section>
+      <section
+        className="create-wizard-panel"
+        hidden={step !== 6}
+        aria-labelledby="create-step-team"
+      >
+      <H n="06" t="Team & Review" id="create-step-team" />
       <div className="create-card space-y-4">
         <div className="flex items-start justify-between gap-4 p-4 rounded-md border border-khaki bg-card/40">
           <div>
@@ -1080,13 +1194,115 @@ export default function CreateShop() {
           </div>
         )}
       </div>
-      <button
-        type="submit"
-        className="btn create-submit mt-10"
-        disabled={saving}
-      >
-        {saving ? "Submitting..." : "Submit for approval"}
-      </button>
+      <div className="create-wizard-review">
+        <div className="create-wizard-review-heading">
+          <span><ShieldCheck size={19} /></span>
+          <div>
+            <p className="label">FINAL CHECK</p>
+            <h3>Review your shop setup</h3>
+            <p>Confirm the information below before sending your shop for approval.</p>
+          </div>
+        </div>
+        <dl className="create-wizard-review-grid">
+          <ReviewItem label="Shop">{f.name || "Not provided"}</ReviewItem>
+          <ReviewItem label="Contact">{f.contact || "Not provided"}</ReviewItem>
+          <ReviewItem label="Address">{f.address || "Not provided"}</ReviewItem>
+          <ReviewItem label="Description">
+            {f.description || "No description"}
+          </ReviewItem>
+          <ReviewItem label="Location">
+            {loc?.confirmed ? "Confirmed" : "Needs confirmation"}
+          </ReviewItem>
+          <ReviewItem label="Photos">{photos.length} uploaded</ReviewItem>
+          <ReviewItem label="Weekly schedule">
+            {Object.entries(schedule)
+              .map(([day, entry]) => {
+                if (entry.closed) return `${day}: closed`;
+                const shifts =
+                  entry.shifts?.length > 0
+                    ? entry.shifts
+                    : [{ open: entry.open, close: entry.close }];
+                return `${day}: ${shifts
+                  .map((shift) => `${shift.open}–${shift.close}`)
+                  .join(", ")}`;
+              })
+              .join(" · ")}
+          </ReviewItem>
+          <ReviewItem label="Special dates">
+            {Object.entries(annualSchedules)
+              .map(([date, entry]) => `${date}: ${entry.type}`)
+              .join(" · ") || "None configured"}
+          </ReviewItem>
+          <ReviewItem label="Barbers">
+            {barbers
+              .map(
+                (barber) =>
+                  `${barber.name || "Unnamed"} (${(barber.workingDays || []).join(", ")})`,
+              )
+              .join(" · ") || "None"}
+          </ReviewItem>
+          <ReviewItem label="Services">
+            {svc
+              .map(
+                (service) =>
+                  `${service.name || "Unnamed"} · ₹${service.price} · ${service.duration} min`,
+              )
+              .join(" · ") || "None"}
+          </ReviewItem>
+          <ReviewItem label="Payments">
+            UPI QR setup is available after approval
+          </ReviewItem>
+          <ReviewItem label="Team">
+            {hasCoOwner
+              ? `${coOwner.name || "Co-Owner"}${coOwner.title ? ` · ${coOwner.title}` : ""}`
+              : "No co-owner or manager added"}
+          </ReviewItem>
+        </dl>
+        <div className="create-wizard-review-policies">
+          <h4>Shop policies</h4>
+          <ul>
+            {POLICIES.map((policy) => (
+              <li key={policy}>
+                <strong>{policy}</strong>
+                <span>{pol[policy] || "Not provided"}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      </section>
+      <div className="create-wizard-actions">
+        {step > 1 ? (
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => setStep((current) => current - 1)}
+          >
+            <ChevronLeft size={17} />
+            Back
+          </button>
+        ) : (
+          <span />
+        )}
+        <span className="create-wizard-step-count">
+          Step {step} of {WIZARD_STEPS.length}
+          <small>{WIZARD_STEPS[step - 1].summary}</small>
+        </span>
+        {step < WIZARD_STEPS.length ? (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setStep((current) => current + 1)}
+          >
+            Continue
+            <ChevronRight size={17} />
+          </button>
+        ) : (
+          <button type="submit" className="btn" disabled={saving}>
+            {saving ? "Submitting..." : "Submit for approval"}
+          </button>
+        )}
+      </div>
     </form>
   );
 }

@@ -29,7 +29,11 @@ export default function Landing() {
         />
         <div className="absolute inset-0 bg-black/70" />
         <div className="absolute top-0 inset-x-0 flex justify-between items-center px-6 md:px-16 py-6 z-10">
-          <span className="font-serif text-2xl">Barber Queue</span>
+          <img
+            src="/assets/barber-queue-logo-inverse.svg"
+            alt="Barber Queue"
+            className="public-brand-logo"
+          />
           <Link to="/sign-in" className="text-sm border-b border-brass pb-0.5">
             Sign In
           </Link>

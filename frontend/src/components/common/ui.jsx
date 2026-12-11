@@ -1,5 +1,6 @@
-import { useEffect } from "react";
-import { Star } from "lucide-react";
+import { useEffect, useId } from "react";
+import { Star, X } from "lucide-react";
+
 export const Rating = ({ v }) => (
   <span className="inline-flex items-center gap-1 text-sm">
     <Star size={14} className="text-brass fill-brass" />
@@ -29,7 +30,17 @@ export const Empty = ({ title, text, action }) => (
 export const Loader = () => (
   <div className="py-20 text-center label">Loading</div>
 );
-export const Modal = ({ title, children, onClose, actions }) => {
+export const Modal = ({
+  title,
+  subtitle,
+  children,
+  onClose,
+  actions,
+  size = "standard",
+  closeLabel = "Close",
+  panelClassName = "",
+}) => {
+  const titleId = useId();
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -39,25 +50,43 @@ export const Modal = ({ title, children, onClose, actions }) => {
   }, []);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 p-0 md:p-6"
+      className="app-modal-overlay"
       onClick={onClose}
+      role="presentation"
     >
-      <div
-        className="bg-card w-full max-w-md border border-khaki p-6 fade max-h-[90vh] overflow-y-auto rounded-lg"
-        onClick={(e) => e.stopPropagation()}
+      <section
+        className={`app-modal app-modal-${size} ${panelClassName}`}
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
       >
-        <h3 className="text-3xl mb-3">{title}</h3>
-        <div className="text-sm space-y-3">{children}</div>
-        <div className="flex justify-end gap-3 mt-6">
-          <button className="btn-ghost" onClick={onClose}>
-            Close
+        <header className="app-modal-header">
+          <div className="app-modal-heading">
+            <h2 id={titleId}>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            className="app-modal-icon-close"
+            onClick={onClose}
+            aria-label={closeLabel}
+          >
+            <X size={19} />
+          </button>
+        </header>
+        <div className="app-modal-content">{children}</div>
+        <footer className="app-modal-footer">
+          <button type="button" className="app-modal-secondary" onClick={onClose}>
+            {closeLabel}
           </button>
           {actions}
-        </div>
-      </div>
+        </footer>
+      </section>
     </div>
   );
 };
+
 export const PageHead = ({ title, sub, action }) => (
   <div className="flex flex-wrap items-end justify-between gap-3 mb-8">
     <div>
@@ -96,3 +125,54 @@ export const StatusBadge = ({ s }) => {
   };
   return <Badge tone={m[s] || "info"}>{s}</Badge>;
 };
+
+export function Pagination({
+  page,
+  pageCount,
+  pageSize,
+  totalItems,
+  startIndex,
+  onPageChange,
+  onPageSizeChange,
+}) {
+  if (!totalItems) return null;
+
+  return (
+    <div className="list-pagination">
+      <label className="list-pagination-size">
+        <span>Rows per page</span>
+        <select
+          value={pageSize}
+          onChange={(event) => onPageSizeChange(Number(event.target.value))}
+          aria-label="Rows per page"
+        >
+          <option value={5}>5</option>
+          <option value={10}>10</option>
+        </select>
+      </label>
+      <span className="list-pagination-count">
+        Showing {startIndex + 1}–{Math.min(startIndex + pageSize, totalItems)} of{" "}
+        {totalItems}
+      </span>
+      <div className="list-pagination-actions">
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+          disabled={page === 1}
+          aria-label="Previous page"
+        >
+          Previous
+        </button>
+        <span>Page {page} of {pageCount}</span>
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.min(pageCount, page + 1))}
+          disabled={page >= pageCount}
+          aria-label="Next page"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}

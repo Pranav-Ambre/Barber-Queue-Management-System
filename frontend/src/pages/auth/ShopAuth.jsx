@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, UserRound } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { notifyError, notifySuccess } from "../../utils/toast";
 import { isValidEmail } from "../../utils/validators";
@@ -34,29 +34,43 @@ export default function ShopAuth() {
     }
   };
   return (
-    <div className="min-h-screen grid md:grid-cols-2">
-      <div className="hidden md:block bg-card relative">
+    <div className="auth-shell auth-shell-shop">
+      <aside className="auth-visual">
         <img
           src="https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1000&q=70"
-          className="absolute inset-0 w-full h-full object-cover opacity-50"
+          className="auth-visual-image"
           alt=""
         />
-        <Link
-          to="/"
-          className="relative font-serif text-3xl text-cream p-10 block"
-        >
-          Barber Queue
-        </Link>
-      </div>
-      <div className="flex items-center px-6 md:px-16 py-12">
-        <div className="w-full max-w-sm fade">
-          <p className="label mb-2">Shop & Manager Access</p>
-          <h1 className="text-4xl mb-2">Shop Sign In</h1>
-          <p className="text-sm text-coffee/65 mb-6">
+        <div className="auth-visual-shade" />
+        <div className="auth-visual-content">
+          <Link to="/" className="auth-brand">
+          <img
+            src="/assets/barber-queue-logo-inverse.svg"
+            alt="Barber Queue"
+            className="auth-brand-logo"
+          />
+          </Link>
+          <div className="auth-visual-copy">
+            <span className="auth-kicker">Built for better business</span>
+            <p className="auth-visual-title">Your shop.<br />In good hands.</p>
+            <p className="auth-visual-caption">
+              Keep your team in sync and your day running smoothly, all from one place.
+            </p>
+          </div>
+          <span className="auth-visual-footer">MADE FOR THE PEOPLE BEHIND THE CHAIR</span>
+        </div>
+      </aside>
+      <main className="auth-main">
+        <div className="auth-card fade">
+          <div className="auth-heading">
+            <span className="auth-kicker">Shop &amp; manager access</span>
+            <h1>Shop Sign In</h1>
+            <p className="auth-intro">
             Sign in as a shop manager, assigned co-owner, or using shop credentials to manage this branch's operations.
-          </p>
-          <form onSubmit={submit} className="space-y-4">
-            <input name="shopOrCoOwnerEmail" aria-label="Shop or Co-Owner email"
+            </p>
+          </div>
+          <form onSubmit={submit} className="auth-form">
+            <input
               className="input"
               type="email"
               required
@@ -87,13 +101,14 @@ export default function ShopAuth() {
               {busy ? "Signing in..." : "Sign in to shop dashboard"}
             </button>
           </form>
-          <p className="mt-6 text-sm">
-            <Link className="underline" to="/sign-in">
+          <nav className="auth-role-links" aria-label="Other sign-in options">
+            <Link to="/sign-in">
+              <UserRound className="auth-link-icon" aria-hidden="true" />
               Owner/customer sign in
             </Link>
-          </p>
+          </nav>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

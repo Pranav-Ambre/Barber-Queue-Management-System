@@ -1,6 +1,10 @@
 import { pool } from "../config/db.js";
 import { AppError } from "../utils/AppError.js";
-import { isValidName, isValidPhone, normalizePhone } from "../utils/validators.js";
+import {
+  isValidName,
+  isValidPhone,
+  normalizePhone,
+} from "../utils/validators.js";
 
 const iso = (v) => (v ? new Date(v).toISOString() : null);
 const TOP = 5;
@@ -20,7 +24,8 @@ export async function getProfile(req, res) {
     "SELECT id,name,email,role,phone,created_at FROM users WHERE id=? LIMIT 1",
     [req.user.sub],
   );
-  if (!users.length) throw AppError.notFound("Account not found.", "USER_NOT_FOUND");
+  if (!users.length)
+    throw AppError.notFound("Account not found.", "USER_NOT_FOUND");
   const user = mapUser(users[0]);
   if (user.role !== "customer") return res.json({ user });
 
@@ -57,18 +62,39 @@ export async function getProfile(req, res) {
     user,
     recent: {
       bookings: bookings.map((b) => ({
-        id: b.id, token: b.token, shop: b.shop_name, barber: b.barber_name, amount: Number(b.amount),
-        status: b.queue_status || "Waiting", date: b.booking_date ? String(b.booking_date).slice(0, 10) : iso(b.created_at)?.slice(0, 10),
+        id: b.id,
+        token: b.token,
+        shop: b.shop_name,
+        barber: b.barber_name,
+        amount: Number(b.amount),
+        status: b.queue_status || "Waiting",
+        date: b.booking_date
+          ? String(b.booking_date).slice(0, 10)
+          : iso(b.created_at)?.slice(0, 10),
       })),
       payments: payments.map((p) => ({
-        id: p.id, shop: p.shop_name, amount: Number(p.amount), status: p.status,
-        refundStatus: p.refund_status || null, reference: p.payment_reference || null, date: iso(p.created_at),
+        id: p.id,
+        shop: p.shop_name,
+        amount: Number(p.amount),
+        status: p.status,
+        refundStatus: p.refund_status || null,
+        reference: p.payment_reference || null,
+        date: iso(p.created_at),
       })),
       complaints: complaints.map((c) => ({
-        id: c.id, subject: c.subject, issueType: c.issue_type, status: c.status, shop: c.shop_name, date: iso(c.created_at),
+        id: c.id,
+        subject: c.subject,
+        issueType: c.issue_type,
+        status: c.status,
+        shop: c.shop_name,
+        date: iso(c.created_at),
       })),
       reviews: reviews.map((r) => ({
-        id: r.id, rating: Number(r.rating), text: r.text, shop: r.shop_name, date: iso(r.created_at),
+        id: r.id,
+        rating: Number(r.rating),
+        text: r.text,
+        shop: r.shop_name,
+        date: iso(r.created_at),
       })),
     },
   });
@@ -79,18 +105,29 @@ export async function updateProfile(req, res) {
   const fields = [];
   const values = [];
   if (name !== undefined) {
-    if (!isValidName(name)) throw AppError.badRequest("Enter a valid name (2 to 60 letters).", "INVALID_NAME");
+    if (!isValidName(name))
+      throw AppError.badRequest(
+        "Enter a valid name (2 to 60 letters).",
+        "INVALID_NAME",
+      );
     fields.push("name=?");
     values.push(name.trim());
   }
   if (phone !== undefined) {
     if (phone !== "" && !isValidPhone(phone))
-      throw AppError.badRequest("Enter a valid 10-digit mobile number.", "INVALID_PHONE");
+      throw AppError.badRequest(
+        "Enter a valid 10-digit mobile number.",
+        "INVALID_PHONE",
+      );
     fields.push("phone=?");
     values.push(phone === "" ? null : normalizePhone(phone));
   }
-  if (!fields.length) throw AppError.badRequest("Nothing to update.", "NO_CHANGES");
-  await pool.query(`UPDATE users SET ${fields.join(",")} WHERE id=?`, [...values, req.user.sub]);
+  if (!fields.length)
+    throw AppError.badRequest("Nothing to update.", "NO_CHANGES");
+  await pool.query(`UPDATE users SET ${fields.join(",")} WHERE id=?`, [
+    ...values,
+    req.user.sub,
+  ]);
   const [rows] = await pool.query(
     "SELECT id,name,email,role,phone,created_at FROM users WHERE id=? LIMIT 1",
     [req.user.sub],

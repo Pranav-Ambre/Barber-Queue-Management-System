@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Clock, MapPin } from "lucide-react";
+import { Clock, MapPin, Phone, Store } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import {
   PageHead,
@@ -244,38 +244,36 @@ export function Details() {
   return (
     <>
       <PageHead title="Shop details" sub="Changes only apply when you save." />
-      <div className="owner-compact-form max-w-3xl grid gap-4 md:grid-cols-2">
-        {[
-          ["name", "Shop name"],
-          ["contact", "Contact number"],
-        ].map(([k, l]) => (
-          <label key={k} className="owner-compact-field">
-            {l}
-            <input name="k"
-              className="input"
-              value={x.d[k]}
-              onChange={(e) => x.set(k, e.target.value)}
-            />
-          </label>
-        ))}
-        <label className="owner-compact-field md:col-span-2">
-          Address
-          <input
-            className="input"
-            value={x.d.address}
-            onChange={(e) => x.set("address", e.target.value)}
-          />
-        </label>
-        <label className="owner-compact-field md:col-span-2">
-          Description
-          <textarea name="description"
-            rows={3}
-            className="input"
-            value={x.d.description}
-            onChange={(e) => x.set("description", e.target.value)}
-          />
-        </label>
-        <div className="md:col-span-2">
+      <div className="owner-details-layout">
+        <div className="owner-details-form">
+          <div className="owner-details-fields">
+            {[
+              ["name", "Shop name"],
+              ["contact", "Contact number"],
+              ["address", "Address"],
+            ].map(([k, l]) => (
+              <label
+                key={k}
+                className={`owner-detail-field ${k === "address" ? "owner-detail-field-wide" : ""}`}
+              >
+                {l}
+                <input
+                  className="input"
+                  value={x.d[k]}
+                  onChange={(e) => x.set(k, e.target.value)}
+                />
+              </label>
+            ))}
+            <label className="owner-detail-field owner-detail-field-wide">
+              Description
+              <textarea
+                rows={3}
+                className="input"
+                value={x.d.description}
+                onChange={(e) => x.set("description", e.target.value)}
+              />
+            </label>
+          </div>
           <SaveBar
             dirty={x.dirty}
             onSave={() => {
@@ -297,6 +295,27 @@ export function Details() {
             saved={x.saved}
           />
         </div>
+        <aside className="owner-shop-preview">
+          <div className="owner-panel-heading">
+            <Store size={17} />
+            Shop preview
+          </div>
+          <h2>{x.d.name || "Your shop name"}</h2>
+          <p className="owner-preview-description">
+            {x.d.description || "Your shop description will appear here."}
+          </p>
+          <div className="owner-preview-detail">
+            <Phone size={15} />
+            <span>{x.d.contact || "Contact number"}</span>
+          </div>
+          <div className="owner-preview-detail">
+            <MapPin size={15} />
+            <span>{x.d.address || "Shop address"}</span>
+          </div>
+          <span className="owner-preview-caption">
+            This information helps customers recognize and contact your shop.
+          </span>
+        </aside>
       </div>
     </>
   );
@@ -324,20 +343,26 @@ export function Photos() {
           </span>
         </div>
       )}
-      <PhotoUploader
-        photos={x.d.photos}
-        onChange={(v) => x.set("photos", v)}
-        error={x.d.photos.length ? "" : "At least one shop photo is required."}
-      />
-      <SaveBar
-        dirty={x.dirty && x.d.photos.length > 0}
-        onSave={x.save}
-        onCancel={x.cancel}
-        saved={x.saved}
-      />
+      <div className="owner-photos-page">
+        <div className="owner-photos-gallery">
+          <PhotoUploader
+            photos={x.d.photos}
+            onChange={(v) => x.set("photos", v)}
+            error={x.d.photos.length ? "" : "At least one shop photo is required."}
+          />
+        </div>
+        <SaveBar
+          dirty={x.dirty && x.d.photos.length > 0}
+          onSave={x.save}
+          onCancel={x.cancel}
+          saved={x.saved}
+        />
+      </div>
       {showRejection && (
         <Modal
           title="Admin rejection reason"
+          subtitle="Feedback from the admin review."
+          size="compact"
           onClose={() => setShowRejection(false)}
         >
           <div className="border border-rose/30 bg-rose/10 p-4 rounded-md text-rose whitespace-pre-wrap">
@@ -356,25 +381,58 @@ export function Location() {
         title="Location"
         sub="The exact location customers use for directions."
       />
-      <div className="max-w-xl">
-        <LocationPicker
-          address={x.d.address}
-          onAddress={(v) => x.set("address", v)}
-          location={x.d.location}
-          onLocation={(v) => x.set("location", v)}
-        />
-        <SaveBar
-          dirty={x.dirty && x.d.location?.confirmed}
-          onSave={x.save}
-          onCancel={x.cancel}
-          saved={x.saved}
-        />
+      <div className="owner-location-layout">
+        <div className="owner-location-main">
+          <LocationPicker
+            address={x.d.address}
+            onAddress={(v) => x.set("address", v)}
+            location={x.d.location}
+            onLocation={(v) => x.set("location", v)}
+          />
+          <SaveBar
+            dirty={x.dirty && x.d.location?.confirmed}
+            onSave={x.save}
+            onCancel={x.cancel}
+            saved={x.saved}
+          />
+        </div>
+        <aside className="owner-location-summary">
+          <div className="owner-panel-heading">
+            <MapPin size={17} />
+            Location summary
+          </div>
+          <div className="owner-location-summary-block">
+            <span className="owner-summary-label">Shop address</span>
+            <p>{x.d.address || "No address entered yet."}</p>
+          </div>
+          <div className="owner-location-summary-block">
+            <span className="owner-summary-label">Map coordinates</span>
+            <p>
+              {x.d.location?.lat != null && x.d.location?.lng != null
+                ? `${x.d.location.lat}, ${x.d.location.lng}`
+                : "Set a pin to add coordinates."}
+            </p>
+          </div>
+          <div
+            className={`owner-location-confirmation ${x.d.location?.confirmed ? "is-confirmed" : ""}`}
+          >
+            <span className="owner-confirmation-dot" />
+            {x.d.location?.confirmed
+              ? "Location confirmed"
+              : "Confirmation required"}
+          </div>
+          <p className="owner-location-note">
+            Confirm the map pin before saving so customers can find the correct
+            entrance.
+          </p>
+        </aside>
       </div>
     </>
   );
 }
 export function Hours() {
   const { shop, shops, updateShop } = useOwner();
+  const [hoursTab, setHoursTab] = useState("weekly");
   const x = useDraft(["hours", "availability"]);
   const schedule = scheduleOf({
     availability: x.d.availability,
@@ -422,18 +480,57 @@ export function Hours() {
     <>
       <PageHead
         title="Opening hours"
-        sub="Set timings for each day. Tap Open/Closed to close the shop on a day."
+        sub="Manage your regular weekly hours and dates with special schedules or closures."
       />
-      <div className="max-w-3xl">
-        <WeeklyHours schedule={schedule} onChange={change} error={bad} />
-        <AnnualSchedule shop={shop} shops={shops} onSave={saveAnnual} />
-        <SaveBar
-          dirty={x.dirty && !bad}
-          onSave={x.save}
-          onCancel={x.cancel}
-          saved={x.saved}
-        />
-        <div className="mt-8 pt-8 border-t border-khaki">
+      <div className="owner-hours-page">
+        <div className="owner-hours-tabs" role="tablist" aria-label="Opening hours sections">
+          <button
+            id="owner-hours-weekly-tab"
+            type="button"
+            role="tab"
+            aria-selected={hoursTab === "weekly"}
+            aria-controls="owner-hours-weekly-panel"
+            className={hoursTab === "weekly" ? "is-active" : ""}
+            onClick={() => setHoursTab("weekly")}
+          >
+            Weekly Schedule
+          </button>
+          <button
+            id="owner-hours-annual-tab"
+            type="button"
+            role="tab"
+            aria-selected={hoursTab === "annual"}
+            aria-controls="owner-hours-annual-panel"
+            className={hoursTab === "annual" ? "is-active" : ""}
+            onClick={() => setHoursTab("annual")}
+          >
+            Annual Calendar &amp; Special Closures
+          </button>
+        </div>
+        <section
+          id="owner-hours-weekly-panel"
+          className="owner-hours-tab-panel"
+          role="tabpanel"
+          aria-labelledby="owner-hours-weekly-tab"
+          hidden={hoursTab !== "weekly"}
+        >
+          <WeeklyHours schedule={schedule} onChange={change} error={bad} />
+          <SaveBar
+            dirty={x.dirty && !bad}
+            onSave={x.save}
+            onCancel={x.cancel}
+            saved={x.saved}
+          />
+        </section>
+        <section
+          id="owner-hours-annual-panel"
+          className="owner-hours-tab-panel"
+          role="tabpanel"
+          aria-labelledby="owner-hours-annual-tab"
+          hidden={hoursTab !== "annual"}
+        >
+          <AnnualSchedule shop={shop} shops={shops} onSave={saveAnnual} />
+          <div className="owner-emergency-closure">
           <EmergencyClosure
             shop={shop}
             onUpdate={(nextAvail) =>
@@ -444,7 +541,8 @@ export function Hours() {
               }))
             }
           />
-        </div>
+          </div>
+        </section>
       </div>
     </>
   );
@@ -472,31 +570,29 @@ export function Policies() {
         title="Shop policies"
         sub="Customers must accept these before paying."
       />
-      <div className="owner-compact-form max-w-4xl grid gap-4 md:grid-cols-2">
-        {Object.keys(x.d.policy).map((k) => (
-          <label key={k} className="owner-compact-field">
-            {k} policy
-            <textarea name="k"
-              rows={2}
-              className="input"
-              value={x.d.policy[k]}
-              onChange={(e) =>
-                x.set("policy", { ...x.d.policy, [k]: e.target.value })
-              }
-            />
-          </label>
-        ))}
-        <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3">
-          {empty && (
-            <p className="text-sm text-rose">All policies need text.</p>
-          )}
-          <SaveBar
-            dirty={x.dirty && !empty}
-            onSave={x.save}
-            onCancel={x.cancel}
-            saved={x.saved}
-          />
+      <div className="owner-policies-layout">
+        <div className="owner-policies-grid">
+          {Object.keys(x.d.policy).map((k) => (
+            <label key={k} className="owner-policy-field">
+              <span>{k} policy</span>
+              <textarea
+                rows={4}
+                className="input"
+                value={x.d.policy[k]}
+                onChange={(e) =>
+                  x.set("policy", { ...x.d.policy, [k]: e.target.value })
+                }
+              />
+            </label>
+          ))}
         </div>
+        {empty && <p className="text-sm text-rose">All policies need text.</p>}
+        <SaveBar
+          dirty={x.dirty && !empty}
+          onSave={x.save}
+          onCancel={x.cancel}
+          saved={x.saved}
+        />
         {sessionRole === "owner" && mine.length > 1 && (
           <div className="md:col-span-2 pt-4 border-t border-khaki">
             <button

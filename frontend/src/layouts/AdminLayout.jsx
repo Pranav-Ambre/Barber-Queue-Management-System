@@ -22,48 +22,58 @@ import {
   Menu,
   X,
   UserCheck,
+  ChevronDown,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 
 const groups = [
-  [
-    null,
-    [
-      ["/admin", "Dashboard", LayoutDashboard, true],
+  {
+    id: "shop-management",
+    label: "Shop Management",
+    Icon: Store,
+    items: [
       ["/admin/approvals", "Shop Approvals", UserCheck],
       ["/admin/shops", "All Shops", Store],
     ],
-  ],
-  [
-    "People",
-    [
+  },
+  {
+    id: "people",
+    label: "People",
+    Icon: Users,
+    items: [
       ["/admin/owners", "Owners", Users],
       ["/admin/customers", "Customers", Users],
       ["/admin/barbers", "Barbers", Scissors],
     ],
-  ],
-  [
-    "Commerce",
-    [
+  },
+  {
+    id: "commerce",
+    label: "Commerce",
+    Icon: CreditCard,
+    items: [
       ["/admin/payments", "Payments", CreditCard],
       ["/admin/refunds", "Refunds", RotateCcw],
     ],
-  ],
-  [
-    "Trust & engagement",
-    [
+  },
+  {
+    id: "trust-engagement",
+    label: "Trust & Engagement",
+    Icon: MessageSquareWarning,
+    items: [
       ["/admin/complaints", "Complaints", MessageSquareWarning],
       ["/admin/reviews", "Reviews", Star],
       ["/admin/notifications", "Messages", Bell],
     ],
-  ],
-  [
-    "System",
-    [
+  },
+  {
+    id: "system",
+    label: "System",
+    Icon: Settings,
+    items: [
       ["/admin/security", "Security", ShieldCheck],
       ["/admin/settings", "Settings", Settings],
     ],
-  ],
+  },
 ];
 
 export default function AdminLayout() {
@@ -71,54 +81,110 @@ export default function AdminLayout() {
   const nav = useNavigate();
   const { pathname } = useLocation();
   const { logout } = useAuth();
+  const activeGroupId = groups.find((group) =>
+    group.items.some(([to]) => pathname === to || pathname.startsWith(`${to}/`)),
+  )?.id;
+  const [navExpansion, setNavExpansion] = useState(() => ({
+    pathname,
+    groupId: activeGroupId,
+  }));
+  const expandedGroup =
+    navExpansion.pathname === pathname ? navExpansion.groupId : activeGroupId;
   const out = () => {
     logout();
     nav("/");
   };
   const side = (
-    <div className="flex flex-col h-full py-6 overflow-y-auto">
-      <div className="font-serif text-2xl text-cream px-6 mb-1">
-        Barber Queue
+    <div className="admin-sidebar flex flex-col h-full py-6">
+      <div className="sidebar-brand-lockup px-6 mb-1">
+        <img
+          src="/assets/barber-queue-logo-inverse.svg"
+          alt="Barber Queue"
+          className="sidebar-brand-logo"
+        />
       </div>
       <div className="label !text-brass px-6 mb-6">Administrator</div>
-      <nav className="flex-1">
-        {groups.map(([h, items], i) => (
-          <div key={i} className="mb-4">
-            {h && <div className="label !text-cream/50 px-6 mb-1">{h}</div>}
-            {items.map(([to, l, I, end]) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                onClick={() => setDrawer(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-6 py-2 text-sm ${isActive ? "bg-brass text-side font-medium" : "text-cream/80 hover:bg-sidehover hover:text-cream"}`
+      <nav className="admin-sidebar-nav" aria-label="Admin dashboard">
+        <NavLink
+          to="/admin"
+          end
+          onClick={() => setDrawer(false)}
+          className={({ isActive }) =>
+            `admin-dashboard-link ${isActive ? "is-active" : ""}`
+          }
+        >
+          <LayoutDashboard size={17} aria-hidden="true" />
+          <span>Dashboard</span>
+        </NavLink>
+        {groups.map(({ id, label, Icon, items }) => {
+          const isOpen = expandedGroup === id;
+          const isActive = activeGroupId === id;
+          const submenuId = `admin-nav-${id}`;
+          return (
+            <div key={id} className="admin-nav-group">
+              <button
+                type="button"
+                className={`admin-nav-trigger ${isActive ? "is-active" : ""}`}
+                aria-expanded={isOpen}
+                aria-controls={submenuId}
+                onClick={() =>
+                  setNavExpansion({
+                    pathname,
+                    groupId: isOpen ? null : id,
+                  })
                 }
               >
-                <I size={16} />
-                {l}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span>
+                <ChevronDown
+                  className={`admin-nav-chevron ${isOpen ? "is-open" : ""}`}
+                  size={15}
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                id={submenuId}
+                className={`admin-nav-submenu ${isOpen ? "is-open" : ""}`}
+                aria-hidden={!isOpen}
+                inert={!isOpen}
+              >
+                <div className="admin-nav-submenu-inner">
+                  {items.map(([to, itemLabel, ItemIcon, end]) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={end}
+                      onClick={() => setDrawer(false)}
+                      className={({ isActive: itemIsActive }) =>
+                        `admin-nav-link ${itemIsActive ? "is-active" : ""}`
+                      }
+                    >
+                      <ItemIcon size={15} aria-hidden="true" />
+                      <span>{itemLabel}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </nav>
-      <button
-        onClick={out}
-        className="flex items-center gap-3 px-6 py-2 text-sm text-cream/80 hover:bg-sidehover hover:text-cream"
-      >
-        <LogOut size={16} />
-        Logout
-      </button>
+      <div className="admin-sidebar-footer">
+        <button type="button" className="admin-sidebar-logout" onClick={out}>
+          <LogOut size={16} aria-hidden="true" />
+          Logout
+        </button>
+      </div>
     </div>
   );
   return (
     <div className="md:flex min-h-screen">
-      <aside className="hidden md:block w-64 bg-side sticky top-0 h-screen">
+      <aside className="hidden md:block w-64 bg-side sticky top-0 h-screen shrink-0">
         {side}
       </aside>
       {drawer && (
         <div className="md:hidden fixed inset-0 z-40 flex">
-          <div className="w-72 bg-side">{side}</div>
+          <div className="w-72 h-full bg-side">{side}</div>
           <div
             className="flex-1 bg-black/70"
             onClick={() => setDrawer(false)}
