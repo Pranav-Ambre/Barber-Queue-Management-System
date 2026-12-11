@@ -24,6 +24,11 @@ import { notifySuccess } from "../../utils/toast";
 
 const progress = ["Booked", "Waiting", "Your Turn", "In Service", "Completed"];
 const activeStatuses = ["Waiting", "Your Turn", "In Service"];
+const visibleQueueStatuses = [
+  ...activeStatuses,
+  "Scheduled",
+  "Emergency Closed",
+];
 
 export default function MyQueue() {
   const {
@@ -70,6 +75,13 @@ export default function MyQueue() {
     () => customerQueues.filter((q) => activeStatuses.includes(q.entry.status)),
     [customerQueues],
   );
+  const visibleQueues = useMemo(
+    () =>
+      customerQueues.filter((q) =>
+        visibleQueueStatuses.includes(q.entry.status),
+      ),
+    [customerQueues],
+  );
   const scheduledNoticeEntry = customerQueues.find(
     (q) =>
       q.entry.isSameDayScheduled &&
@@ -79,30 +91,34 @@ export default function MyQueue() {
       ),
   )?.entry;
   const selected =
-    customerQueues.find((q) => q.entry.id === selectedId) ||
+    visibleQueues.find((q) => q.entry.id === selectedId) ||
     activeBookings[0] ||
-    customerQueues[0] ||
+    visibleQueues[0] ||
     null;
 
   useEffect(() => {
     if (!selectedId && activeBookings[0])
       setSelectedId(activeBookings[0].entry.id);
-    if (selectedId && !customerQueues.some((q) => q.entry.id === selectedId))
-      setSelectedId(activeBookings[0]?.entry.id || null);
-  }, [activeBookings, customerQueues, selectedId]);
+    if (selectedId && !visibleQueues.some((q) => q.entry.id === selectedId))
+      setSelectedId(
+        activeBookings[0]?.entry.id || visibleQueues[0]?.entry.id || null,
+      );
+  }, [activeBookings, visibleQueues, selectedId]);
 
   // An emailed link (?closure=<booking id>) only opens that booking. The customer still
   // chooses wait or refund with an explicit button; a link never changes a booking itself.
   useEffect(() => {
-    const bookingId = new URLSearchParams(window.location.search).get("closure");
+    const bookingId = new URLSearchParams(window.location.search).get(
+      "closure",
+    );
     if (!bookingId || handledClosureAction.current === bookingId) return;
-    const target = customerQueues.find(
+    const target = visibleQueues.find(
       (q) => q.entry.bookingId === bookingId || q.entry.id === bookingId,
     );
     if (!target) return;
     handledClosureAction.current = bookingId;
     setSelectedId(target.entry.id);
-  }, [customerQueues]);
+  }, [visibleQueues]);
 
   // The refund phone number starts as the one on the customer's profile.
   useEffect(() => {
@@ -178,7 +194,17 @@ export default function MyQueue() {
     (booking) => booking.status === "payment_submitted",
   );
 
-  if (!customerQueues.length)
+  useEffect(() => {
+    if (!hasAcceptedBooking || customerQueues.length) return undefined;
+    refreshBookings();
+    const retry = setInterval(() => {
+      refreshBookings();
+    }, 2000);
+    return () => clearInterval(retry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAcceptedBooking, customerQueues.length]);
+
+  if (!visibleQueues.length)
     return (
       <>
         <AwaitingBookings />
@@ -353,9 +379,11 @@ export default function MyQueue() {
       )}
       <div className="queue-page-heading">
         <div>
-          <p className="label">CUSTOMER DASHBOARD</p>
-          <h1>My Queue</h1>
-          <p>Follow your booking from check-in through service.</p>
+          <p className="label">My queue</p>
+          <h1 className="text-5xl">Track your queue</h1>
+          <p className="text-coffee/70 mt-1">
+            Each active ticket is tracked independently.
+          </p>
         </div>
         <span className="queue-booking-count">
           {activeBookings.length} active booking
@@ -363,141 +391,78 @@ export default function MyQueue() {
         </span>
       </div>
 
-      {customerQueues.length > 1 && (
-        <div className="queue-ticket-list" aria-label="Your queue bookings">
-          <span className="queue-switcher-label">Your tickets</span>
-          <div className="queue-ticket-options">
-            {customerQueues.map((q) => {
-              const qActive = activeOf(q.shop.queues?.[q.barberId] || []);
-              const pos = qActive.findIndex((e) => e.id === q.entry.id) + 1;
-              const isActive = activeStatuses.includes(q.entry.status);
-              return (
-                <button
-                  key={q.entry.id}
-                  type="button"
-                  onClick={() => setSelectedId(q.entry.id)}
-                  aria-pressed={selected.entry.id === q.entry.id}
-                  className={`queue-ticket-option ${selected.entry.id === q.entry.id ? "is-selected" : ""}`}
-                >
-                  <span className="queue-ticket-token">#{q.entry.token}</span>
-                  <span className="queue-ticket-copy">
-                    <strong>{q.shop.name}</strong>
-                    <small>{isActive && pos ? `Position ${pos}` : q.entry.status}</small>
-                    <small>
-                      {q.entry.beneficiary?.isSelf === false
-                        ? `For ${q.entry.beneficiary.name} · `
-                        : "For myself · "}
-                      {q.barber?.name || "Barber"}
-                    </small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <section className="queue-live-panel">
-        <div className="queue-live-summary">
-          <div className="queue-live-token">
-            <p className="label">QUEUE TOKEN</p>
-            <div className="queue-token-line">
-              <h2>#{entry.token}</h2>
-              <Badge
-                tone={
-                  entry.status === "In Service" || entry.status === "Completed"
-                    ? "ok"
-                    : entry.status === "Your Turn"
-                      ? "warn"
-                      : entry.status === "Cancelled"
-                        ? "alert"
-                        : "info"
-                }
-              >
-                {entry.status}
-              </Badge>
-            </div>
-            <p className="queue-shop-name">
-              <Store size={16} />
-              {shop.name}
-            </p>
-          </div>
-          <div className="queue-live-metrics">
-            {activeStatuses.includes(entry.status) && (
-              <div className="queue-live-metric queue-position-metric">
-                <span className="queue-metric-icon"><Users size={17} /></span>
-                <div>
-                  <span className="label">Queue position</span>
-                  <strong>{position ? `#${position}` : "—"}</strong>
-                  <small>
-                  {position
-                    ? `${Math.max(position - 1, 0)} customer${Math.max(position - 1, 0) === 1 ? "" : "s"} ahead`
-                    : "Updating position"}
-                  </small>
-                </div>
-              </div>
-            )}
-            <div className="queue-live-metric queue-wait-metric">
-              <span className="queue-metric-icon"><Clock3 size={17} /></span>
-              <div>
-                <span className="label">Estimated wait</span>
-                <strong>
-                  {entry.status === "Your Turn" || entry.status === "In Service" ? (
-                    "Now"
-                  ) : entry.status === "Waiting" ? (
-                    <LiveWait id={entry.id} minutes={wait} />
-                  ) : (
-                    "—"
-                  )}
-                </strong>
-                {activeStatuses.includes(entry.status) && (
-                  <small>Live queue estimate</small>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="queue-progress-heading">
-          <span>
-            {activeStatuses.includes(entry.status)
-              ? "Live queue progress"
-              : "Booking progress"}
-          </span>
-          {activeStatuses.includes(entry.status) && (
-            <span className="queue-live-indicator"><i /> LIVE</span>
-          )}
-        </div>
-        <div
-          className="queue-progress"
-          role="list"
-          aria-label={`Booking progress: ${entry.status}`}
-        >
-          {progress.map((stage, i) => (
-            <div
-              key={stage}
-              role="listitem"
-              className={`queue-progress-step ${i < statusIndex ? "is-complete" : ""} ${i === statusIndex ? "is-current" : ""}`}
-              aria-current={i === statusIndex ? "step" : undefined}
+      <div className="space-y-2 mb-10">
+        {visibleQueues.map((q) => {
+          const qActive = activeOf(q.shop.queues?.[q.barberId] || []);
+          const pos = qActive.findIndex((e) => e.id === q.entry.id) + 1;
+          const isActive = activeStatuses.includes(q.entry.status);
+          return (
+            <button
+              key={q.entry.id}
+              onClick={() => setSelectedId(q.entry.id)}
+              className={`w-full text-left border p-4 flex flex-wrap items-center justify-between gap-3 ${selected.entry.id === q.entry.id ? "border-coffee bg-olive/10" : "border-khaki"}`}
             >
-              <span className="queue-progress-node">
-                {i < statusIndex ? <span aria-hidden="true">✓</span> : i + 1}
-              </span>
-              <span className="queue-progress-label">{stage}</span>
-            </div>
-          ))}
-        </div>
+              <div>
+                <span className="font-serif text-3xl">#{q.entry.token}</span>
+                <span className="ml-4 font-medium">{q.shop.name}</span>
+                <p className="text-sm text-coffee/65 mt-1">
+                  {q.entry.beneficiary?.isSelf === false
+                    ? `For ${q.entry.beneficiary.name} · Booked by ${q.entry.name}`
+                    : "For myself"}{" "}
+                  · {q.barber?.name || "Barber"}
+                </p>
+              </div>
+              <div className="flex items-center gap-4">
+                <span className="text-sm">
+                  {isActive && pos ? `Position ${pos}` : q.entry.status}
+                </span>
+                <Badge
+                  tone={
+                    q.entry.status === "Completed"
+                      ? "ok"
+                      : q.entry.status === "Cancelled"
+                        ? "alert"
+                        : q.entry.status === "Your Turn"
+                          ? "warn"
+                          : "info"
+                  }
+                >
+                  {q.entry.status}
+                </Badge>
+              </div>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="queue-status-note">
+      <section>
+        <p className="label">Token</p>
+        <h2 className="text-7xl">#{entry.token}</h2>
+        <div className="flex flex-wrap items-center gap-3 mt-2">
+          <Badge
+            tone={
+              entry.status === "In Service" || entry.status === "Completed"
+                ? "ok"
+                : entry.status === "Your Turn"
+                  ? "warn"
+                  : entry.status === "Cancelled"
+                    ? "alert"
+                    : "info"
+            }
+          >
+            {entry.status}
+          </Badge>
           {entry.status === "Your Turn" && position === 1 && (
-            <div className="queue-your-turn">
-              <span className="queue-your-turn-badge">You&apos;re next</span>
-              <span className="text-sm">Running late?</span>
-              {positionOptions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-gold">
+                You&apos;re next. Running late?
+              </span>
+              {positionOptions.length > 0 && (
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     Move me to
                     <select
+                      name="swapTarget"
                       className="input !w-auto !py-1.5"
                       value={swapTarget}
                       onChange={(event) =>
@@ -513,20 +478,26 @@ export default function MyQueue() {
                   </label>
                   <button
                     className="btn-ghost !py-1.5"
-                    onClick={() =>
-                      queueAction(
+                    disabled={moveBusy}
+                    onClick={async () => {
+                      setMoveBusy(true);
+                      const result = await queueAction(
                         shop.id,
                         selected.barberId,
                         entry.id,
                         "swap",
                         swapTarget,
-                      )
-                    }
+                      );
+                      setMoveBusy(false);
+                      if (result)
+                        notifySuccess(`You are now at position ${swapTarget}.`);
+                    }}
                   >
-                    Update position
+                    {moveBusy ? "Updating..." : "Update position"}
                   </button>
                 </>
-              ) : (
+              )}
+              {positionOptions.length === 0 && (
                 <span className="text-sm text-coffee/65">
                   You are first in this barber&apos;s queue.
                 </span>
@@ -588,20 +559,30 @@ export default function MyQueue() {
                 className="mt-4 space-y-2 max-w-sm"
                 onSubmit={async (event) => {
                   event.preventDefault();
-                  const digits = refundPhone.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
+                  const digits = refundPhone
+                    .replace(/\D/g, "")
+                    .replace(/^(91|0)(?=\d{10}$)/, "");
                   if (!/^[6-9]\d{9}$/.test(digits)) {
                     setRefundError("Enter a valid 10-digit mobile number.");
                     return;
                   }
                   setClosureBusy(true);
                   const result = await queueAction(
-                    shop.id, selected.barberId, entry.id, "closure_refund", undefined,
+                    shop.id,
+                    selected.barberId,
+                    entry.id,
+                    "closure_refund",
+                    undefined,
                     { refundPhone: digits },
                   );
                   setClosureBusy(false);
                   if (result) {
                     setRefundOpen(false);
-                    notifySuccess("Refund requested. The shop will send it to " + digits + ".");
+                    notifySuccess(
+                      "Refund requested. The shop will send it to " +
+                        digits +
+                        ".",
+                    );
                   }
                 }}
               >
@@ -620,12 +601,20 @@ export default function MyQueue() {
                   value={refundPhone}
                   onChange={(e) => setRefundPhone(e.target.value)}
                 />
-                {refundError && <p className="text-sm text-rose" role="alert">{refundError}</p>}
+                {refundError && (
+                  <p className="text-sm text-rose" role="alert">
+                    {refundError}
+                  </p>
+                )}
                 <div className="flex gap-2">
                   <button className="btn" disabled={closureBusy}>
                     {closureBusy ? "Sending..." : "Confirm refund request"}
                   </button>
-                  <button type="button" className="btn-ghost" onClick={() => setRefundOpen(false)}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setRefundOpen(false)}
+                  >
                     Back
                   </button>
                 </div>
@@ -657,7 +646,9 @@ export default function MyQueue() {
         <div className="queue-details-layout">
           <dl className="queue-info-list">
             <div>
-              <dt><UserRound size={15} /> Booking for</dt>
+              <dt>
+                <UserRound size={15} /> Booking for
+              </dt>
               <dd>
                 {entry.beneficiary?.isSelf === false
                   ? `${entry.beneficiary.name} · Booked by ${entry.name}`
@@ -665,25 +656,35 @@ export default function MyQueue() {
               </dd>
             </div>
             <div>
-              <dt><Scissors size={15} /> Barber</dt>
+              <dt>
+                <Scissors size={15} /> Barber
+              </dt>
               <dd>{barber?.name || "Barber"}</dd>
             </div>
             <div>
-              <dt><Store size={15} /> Shop</dt>
+              <dt>
+                <Store size={15} /> Shop
+              </dt>
               <dd>{shop.name}</dd>
             </div>
             <div>
-              <dt><MapPin size={15} /> Location</dt>
+              <dt>
+                <MapPin size={15} /> Location
+              </dt>
               <dd>{shop.address}</dd>
             </div>
             <div>
-              <dt><Navigation size={15} /> Distance</dt>
+              <dt>
+                <Navigation size={15} /> Distance
+              </dt>
               <dd>{distance != null ? `${distance} km` : "Not calculated"}</dd>
             </div>
           </dl>
           <div className="queue-services-summary">
             <div className="queue-services-heading">
-              <span><Scissors size={15} /> Services</span>
+              <span>
+                <Scissors size={15} /> Services
+              </span>
               <span>
                 {entry.serviceDuration ||
                   services.reduce(
@@ -752,243 +753,246 @@ export default function MyQueue() {
         </div>
       )}
 
-        {serviceEdits
-          .filter((edit) => edit.bookingId === entry.bookingId)
-          .map((edit) => (
-            <div key={edit.id} className="border border-khaki p-4 mt-5 text-sm">
-              <b>Service edit · {edit.status.replaceAll("_", " ")}</b>
-              <p className="mt-1">
-                {edit.oldServices.map((service) => service.name).join(" + ")} →{" "}
-                {edit.requestedServices
-                  .map((service) => service.name)
-                  .join(" + ")}
+      {serviceEdits
+        .filter((edit) => edit.bookingId === entry.bookingId)
+        .map((edit) => (
+          <div key={edit.id} className="border border-khaki p-4 mt-5 text-sm">
+            <b>Service edit · {edit.status.replaceAll("_", " ")}</b>
+            <p className="mt-1">
+              {edit.oldServices.map((service) => service.name).join(" + ")} →{" "}
+              {edit.requestedServices
+                .map((service) => service.name)
+                .join(" + ")}
+            </p>
+            <p className="mt-1">
+              Proposed total ₹{Number(edit.proposedTotal || 0).toFixed(2)} ·{" "}
+              {edit.proposedDuration} min
+            </p>
+            {edit.status === "payment_review" && (
+              <p className="text-coffee/70 mt-1">
+                Additional payment ₹{edit.amountDelta.toFixed(2)} submitted;
+                waiting for the shop to verify the UPI reference.
               </p>
-              <p className="mt-1">
-                Proposed total ₹{Number(edit.proposedTotal || 0).toFixed(2)} ·{" "}
-                {edit.proposedDuration} min
+            )}
+            {edit.status === "refund_review" && (
+              <p className="text-coffee/70 mt-1">
+                Refund of ₹{Math.abs(edit.amountDelta).toFixed(2)} requested;
+                the shop must process and confirm it before services change.
               </p>
-              {edit.status === "payment_review" && (
-                <p className="text-coffee/70 mt-1">
-                  Additional payment ₹{edit.amountDelta.toFixed(2)} submitted;
-                  waiting for the shop to verify the UPI reference.
-                </p>
-              )}
-              {edit.status === "refund_review" && (
-                <p className="text-coffee/70 mt-1">
-                  Refund of ₹{Math.abs(edit.amountDelta).toFixed(2)} requested;
-                  the shop must process and confirm it before services change.
-                </p>
-              )}
-              {edit.status === "applied" && (
-                <p className="text-olive mt-1">
-                  Updated services are reflected in your booking.
-                </p>
-              )}
-              {edit.status === "rejected" && (
-                <p className="text-rose mt-1">
-                  The shop did not approve this edit. Contact the shop if you
-                  sent an extra payment.
-                </p>
-              )}
-            </div>
-          ))}
+            )}
+            {edit.status === "applied" && (
+              <p className="text-olive mt-1">
+                Updated services are reflected in your booking.
+              </p>
+            )}
+            {edit.status === "rejected" && (
+              <p className="text-rose mt-1">
+                The shop did not approve this edit. Contact the shop if you sent
+                an extra payment.
+              </p>
+            )}
+          </div>
+        ))}
 
-        {["Waiting", "Your Turn"].includes(entry.status) &&
-          entry.bookingId &&
-          !pendingServiceEdit &&
-          editableServices.length > 0 && (
-            <div className="border-t border-khaki mt-10 pt-6">
-              {!adding ? (
-                <button
-                  className="btn-ghost"
-                  onClick={() => {
-                    setSelectedServices(currentServiceIds);
-                    setAddServiceError("");
-                    setAdding(true);
-                  }}
-                >
-                  <Plus size={16} /> Edit Services
-                </button>
-              ) : (
-                <div className="mt-2 border border-khaki p-4 space-y-2">
-                  <h3 className="text-xl">Edit services while waiting</h3>
+      {["Waiting", "Your Turn"].includes(entry.status) &&
+        entry.bookingId &&
+        !pendingServiceEdit &&
+        editableServices.length > 0 && (
+          <div className="border-t border-khaki mt-10 pt-6">
+            {!adding ? (
+              <button
+                className="btn-ghost"
+                onClick={() => {
+                  setSelectedServices(currentServiceIds);
+                  setAddServiceError("");
+                  setAdding(true);
+                }}
+              >
+                <Plus size={16} /> Edit Services
+              </button>
+            ) : (
+              <div className="mt-2 border border-khaki p-4 space-y-2">
+                <h3 className="text-xl">Edit services while waiting</h3>
+                <p className="text-sm text-coffee/70">
+                  Keep at least one service. The shop and barber will verify
+                  availability before applying your selection.
+                </p>
+                {availabilityLoading && (
                   <p className="text-sm text-coffee/70">
-                    Keep at least one service. The shop and barber will verify
-                    availability before applying your selection.
+                    Checking service availability…
                   </p>
-                  {availabilityLoading && (
-                    <p className="text-sm text-coffee/70">
-                      Checking service availability…
-                    </p>
-                  )}
-                  {!availabilityLoading &&
-                    !availabilityError &&
-                    editableServices.map((service) => {
-                      const id = String(service.id);
-                      return (
-                        <label
-                          key={service.id}
-                          className="flex justify-between gap-3 border-b border-khaki py-3"
-                        >
-                          <span>
-                            <input name="id"
-                              type="checkbox"
-                              className="mr-3"
-                              checked={selectedServices.includes(id)}
-                              disabled={availabilityLoading}
-                              onChange={(event) => {
-                                setRequestKey("");
-                                setSelectedServices((items) =>
-                                  event.target.checked
-                                    ? [...new Set([...items, id])]
-                                    : items.filter((item) => item !== id),
-                                );
-                              }}
-                            />
-                            {service.name}
-                          </span>
-                          <span>
-                            ₹{Number(service.price).toFixed(2)} ·{" "}
-                            {service.duration} min
-                          </span>
-                        </label>
-                      );
-                    })}
-                  {!availabilityLoading &&
-                    !availabilityError &&
-                    editableServices.length === 0 && (
-                      <p className="text-sm text-coffee/70 py-3">
-                        No services are available for this barber on the booking
-                        date.
-                      </p>
-                    )}
-                  <div className="flex justify-between text-sm pt-2">
-                    <span>
-                      Updated estimate ·{" "}
-                      {desiredServiceRows.reduce(
-                        (sum, service) => sum + Number(service.duration || 0),
-                        0,
-                      )}{" "}
-                      min
-                    </span>
-                    <span>₹{proposedTotal.toFixed(2)}</span>
-                  </div>
-                  {servicePriceDelta > 0 && (
-                    <div className="space-y-2 pt-2">
-                      <p className="text-sm">
-                        Pay the additional ₹{servicePriceDelta.toFixed(2)} using
-                        the shop UPI QR.
-                      </p>
-                      {shop.upiQrUrl ? (
-                        <img
-                          src={shop.upiQrUrl}
-                          alt={shop.name + " UPI QR"}
-                          className="w-40 border border-khaki"
-                        />
-                      ) : (
-                        <p className="text-rose text-sm">
-                          This shop has no UPI QR configured.
-                        </p>
-                      )}
-                      <input name="payerName" aria-label="Payer name"
-                        className="input"
-                        required
-                        placeholder="Payer name"
-                        value={payerName}
-                        onChange={(event) => setPayerName(event.target.value)}
-                      />
-                    </div>
-                  )}
-                  {servicePriceDelta < 0 && (
-                    <p className="text-sm pt-2">
-                      You are requesting a ₹
-                      {Math.abs(servicePriceDelta).toFixed(2)} refund. Services
-                      remain unchanged until the shop processes the refund
-                      outside this app and confirms it.
-                    </p>
-                  )}
-                  {servicePriceDelta === 0 && (
-                    <p className="text-sm pt-2">
-                      There is no payment difference. Services update after the
-                      change is saved.
-                    </p>
-                  )}
-                  {availabilityError && (
-                    <p className="text-sm text-rose" role="alert">
-                      {availabilityError}
-                    </p>
-                  )}
-                  {addServiceError && (
-                    <p className="text-sm text-rose" role="alert">
-                      {addServiceError}
-                    </p>
-                  )}
-                  <div className="flex gap-2 pt-2">
-                    {servicePriceDelta <= 0 && (
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        disabled={paying}
-                        onClick={() => {
-                          setAdding(false);
-                          setAddServiceError("");
-                          setSelectedServices([]);
-                        }}
+                )}
+                {!availabilityLoading &&
+                  !availabilityError &&
+                  editableServices.map((service) => {
+                    const id = String(service.id);
+                    return (
+                      <label
+                        key={service.id}
+                        className="flex justify-between gap-3 border-b border-khaki py-3"
                       >
-                        Cancel
-                      </button>
+                        <span>
+                          <input
+                            name="id"
+                            type="checkbox"
+                            className="mr-3"
+                            checked={selectedServices.includes(id)}
+                            disabled={availabilityLoading}
+                            onChange={(event) => {
+                              setRequestKey("");
+                              setSelectedServices((items) =>
+                                event.target.checked
+                                  ? [...new Set([...items, id])]
+                                  : items.filter((item) => item !== id),
+                              );
+                            }}
+                          />
+                          {service.name}
+                        </span>
+                        <span>
+                          ₹{Number(service.price).toFixed(2)} ·{" "}
+                          {service.duration} min
+                        </span>
+                      </label>
+                    );
+                  })}
+                {!availabilityLoading &&
+                  !availabilityError &&
+                  editableServices.length === 0 && (
+                    <p className="text-sm text-coffee/70 py-3">
+                      No services are available for this barber on the booking
+                      date.
+                    </p>
+                  )}
+                <div className="flex justify-between text-sm pt-2">
+                  <span>
+                    Updated estimate ·{" "}
+                    {desiredServiceRows.reduce(
+                      (sum, service) => sum + Number(service.duration || 0),
+                      0,
+                    )}{" "}
+                    min
+                  </span>
+                  <span>₹{proposedTotal.toFixed(2)}</span>
+                </div>
+                {servicePriceDelta > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <p className="text-sm">
+                      Pay the additional ₹{servicePriceDelta.toFixed(2)} using
+                      the shop UPI QR.
+                    </p>
+                    {shop.upiQrUrl ? (
+                      <img
+                        src={shop.upiQrUrl}
+                        alt={shop.name + " UPI QR"}
+                        className="w-40 border border-khaki"
+                      />
+                    ) : (
+                      <p className="text-rose text-sm">
+                        This shop has no UPI QR configured.
+                      </p>
                     )}
+                    <input
+                      name="payerName"
+                      aria-label="Payer name"
+                      className="input"
+                      required
+                      placeholder="Payer name"
+                      value={payerName}
+                      onChange={(event) => setPayerName(event.target.value)}
+                    />
+                  </div>
+                )}
+                {servicePriceDelta < 0 && (
+                  <p className="text-sm pt-2">
+                    You are requesting a ₹
+                    {Math.abs(servicePriceDelta).toFixed(2)} refund. Services
+                    remain unchanged until the shop processes the refund outside
+                    this app and confirms it.
+                  </p>
+                )}
+                {servicePriceDelta === 0 && (
+                  <p className="text-sm pt-2">
+                    There is no payment difference. Services update after the
+                    change is saved.
+                  </p>
+                )}
+                {availabilityError && (
+                  <p className="text-sm text-rose" role="alert">
+                    {availabilityError}
+                  </p>
+                )}
+                {addServiceError && (
+                  <p className="text-sm text-rose" role="alert">
+                    {addServiceError}
+                  </p>
+                )}
+                <div className="flex gap-2 pt-2">
+                  {servicePriceDelta <= 0 && (
                     <button
                       type="button"
-                      className={`btn ${servicePriceDelta > 0 ? "w-full" : ""}`}
-                      disabled={
-                        !selectedServices.length ||
-                        (selectedServices.length === currentServiceIds.length &&
-                          currentServiceIds.every((id) =>
-                            selectedServices.includes(id),
-                          )) ||
-                        paying ||
-                        availabilityLoading ||
-                        Boolean(availabilityError) ||
-                        (servicePriceDelta > 0 && !shop.upiQrUrl)
-                      }
-                      onClick={submitServiceEdit}
+                      className="btn-ghost"
+                      disabled={paying}
+                      onClick={() => {
+                        setAdding(false);
+                        setAddServiceError("");
+                        setSelectedServices([]);
+                      }}
                     >
-                      {paying
-                        ? "Confirming..."
-                        : servicePriceDelta > 0
-                          ? "I have paid"
-                          : servicePriceDelta < 0
-                            ? "Request refund & edit"
-                            : "Save services"}
+                      Cancel
                     </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ${servicePriceDelta > 0 ? "w-full" : ""}`}
+                    disabled={
+                      !selectedServices.length ||
+                      (selectedServices.length === currentServiceIds.length &&
+                        currentServiceIds.every((id) =>
+                          selectedServices.includes(id),
+                        )) ||
+                      paying ||
+                      availabilityLoading ||
+                      Boolean(availabilityError) ||
+                      (servicePriceDelta > 0 && !shop.upiQrUrl)
+                    }
+                    onClick={submitServiceEdit}
+                  >
+                    {paying
+                      ? "Confirming..."
+                      : servicePriceDelta > 0
+                        ? "I have paid"
+                        : servicePriceDelta < 0
+                          ? "Request refund & edit"
+                          : "Save services"}
+                  </button>
                 </div>
-              )}
-              {!adding && serviceEditSuccess && (
-                <p className="text-sm text-green-700 mt-3" role="status">
-                  {serviceEditSuccess}
-                </p>
-              )}
-            </div>
-          )}
-
-        {entry.status === "Waiting" && !pendingServiceEdit && (
-          <div className="flex flex-wrap gap-3 mt-8">
-            <button
-              className="btn-ghost !border-rose !text-rose hover:!bg-rose hover:!text-cream"
-              onClick={cancel}
-            >
-              Cancel booking
-            </button>
+              </div>
+            )}
+            {!adding && serviceEditSuccess && (
+              <p className="text-sm text-green-700 mt-3" role="status">
+                {serviceEditSuccess}
+              </p>
+            )}
           </div>
         )}
-        {entry.status === "Waiting" && pendingServiceEdit && (
-          <p className="text-sm text-coffee/70 mt-8">
-            Resolve the pending service payment or refund before cancelling this
-            booking.
-          </p>
-        )}
+
+      {entry.status === "Waiting" && !pendingServiceEdit && (
+        <div className="flex flex-wrap gap-3 mt-8">
+          <button
+            className="btn-ghost !border-rose !text-rose hover:!bg-rose hover:!text-cream"
+            onClick={cancel}
+          >
+            Cancel booking
+          </button>
+        </div>
+      )}
+      {entry.status === "Waiting" && pendingServiceEdit && (
+        <p className="text-sm text-coffee/70 mt-8">
+          Resolve the pending service payment or refund before cancelling this
+          booking.
+        </p>
+      )}
     </div>
   );
 }

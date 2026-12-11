@@ -5,6 +5,25 @@ const required = [
   "CLOUDINARY_API_KEY",
   "CLOUDINARY_API_SECRET",
 ];
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+export function normalizeCloudinaryError(error) {
+  const timedOut =
+    error?.name === "TimeoutError" ||
+    error?.http_code === 499 ||
+    error?.code === "ETIMEDOUT";
+  if (!timedOut && !error?.http_code) return error;
+
+  const normalized = new Error(
+    timedOut
+      ? "Image storage timed out. Check the backend server's internet connection and retry."
+      : `Image storage failed: ${error.message || "Cloudinary rejected the upload."}`,
+    { cause: error },
+  );
+  normalized.status = timedOut ? 504 : 502;
+  normalized.code = timedOut ? "IMAGE_UPLOAD_TIMEOUT" : "IMAGE_STORAGE_ERROR";
+  return normalized;
+}
 
 function configureCloudinary() {
   const missing = required.filter(
@@ -48,10 +67,11 @@ export function uploadImage(buffer, folder, publicId) {
           ? { public_id: publicId, use_filename: false, unique_filename: false }
           : {}),
         resource_type: "image",
+        timeout: UPLOAD_TIMEOUT_MS,
       },
       (error, result) => {
         if (error) {
-          return reject(error);
+          return reject(normalizeCloudinaryError(error));
         }
 
         if (!result) {
@@ -62,7 +82,7 @@ export function uploadImage(buffer, folder, publicId) {
       },
     );
 
-    stream.on("error", reject);
+    stream.on("error", (error) => reject(normalizeCloudinaryError(error)));
     stream.end(buffer);
   });
 }
