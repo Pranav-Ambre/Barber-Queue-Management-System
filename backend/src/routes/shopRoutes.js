@@ -2,6 +2,8 @@ import { Router } from "express";
 import { auth, requirePermission, requireRole } from "../middleware/auth.js";
 import {
   listApproved,
+  getPublicQueueSummary,
+  getApprovedShop,
   listMine,
   createShop,
   updateShop,
@@ -41,6 +43,7 @@ const shopUpdatePermissions = (req) => {
 };
 
 router.get("/", listApproved);
+router.get("/queue-summary", getPublicQueueSummary);
 
 router.get("/:id/service-availability", listPublicServiceUnavailability);
 
@@ -143,5 +146,7 @@ router.patch("/:id/resubmit", auth, requireRole("owner"), resubmit);
 router.delete("/:id", auth, requireRole("owner"), deleteShop);
 
 router.get("/admin/all", auth, requireRole("admin"), listAdmin);
+
+router.get("/:id", getApprovedShop);
 
 export default router;

@@ -4,7 +4,7 @@ import { isShopOpenNow, getTemporaryClosure, formatDateDisplay } from "../../uti
 import { MapPin, AlertCircle, Sparkles, X } from "lucide-react";
 import { Rating, Badge, Empty } from "./ui";
 import { fmtMin } from "../../utils/eta";
-import { activeOf, etaFor } from "../../utils/ownerEta";
+import { queueStatsFor } from "../../utils/ownerEta";
 import { api } from "../../services/api";
 
 const offerDate = (value) => value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
@@ -19,9 +19,9 @@ export default function ShopCard({ shop }) {
   const list = (shop.servicesList || shop.services || []).filter(Boolean).map((x) => (typeof x === "object" ? x : null)).filter(Boolean);
   const min = list.length ? Math.min(...list.map((s) => s.price)) : 0;
   const bs = shop.barbersList || [];
-  const waits = bs.map((b) => etaFor(list, shop.queues?.[b.id] || [], activeOf(shop.queues?.[b.id] || []).length));
-  const wait = waits.length ? Math.min(...waits) : 0;
-  const n = bs.reduce((t, b) => t + activeOf(shop.queues?.[b.id] || []).length, 0);
+  const stats = bs.map((b) => queueStatsFor(list, shop, b));
+  const wait = stats.length ? Math.min(...stats.map((x) => x.wait)) : 0;
+  const n = stats.reduce((t, x) => t + x.count, 0);
   const openOffers = async () => {
     setShowOffers(true); setLoadingOffers(true); setOffersError("");
     try {

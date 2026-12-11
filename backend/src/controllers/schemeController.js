@@ -6,6 +6,7 @@ import { WEEKDAY_CODES } from "../utils/happyHour.js";
 import { parseIds, parseObject } from "../utils/json.js";
 import { money } from "../utils/money.js";
 import { AppError } from "../utils/AppError.js";
+import { cacheGet, cacheSet, invalidateShopCache } from "../services/redisCache.js";
 
 const bool = (value) => value === true || value === 1 || value === "1";
 const roundMoney = money;
@@ -206,8 +207,13 @@ export async function listShopSchemes(req, res) {
   const shopId = String(req.params.shopId || "");
   const [shops] = await pool.query("SELECT id FROM shops WHERE id=? AND status='approved' AND active=1 LIMIT 1", [shopId]);
   if (!shops.length) return res.status(404).json({ message: "Shop not found." });
-  const [rows] = await pool.query(`${SELECT_SCHEME} WHERE shop_id=? AND status='active'
-    AND ends_at>=UTC_TIMESTAMP() ORDER BY starts_at DESC`, [shopId]);
+  let definitions = await cacheGet(`schemes:${shopId}:active`);
+  if (!definitions) {
+    const [rows] = await pool.query(`${SELECT_SCHEME} WHERE shop_id=? AND status='active'
+      AND ends_at>=UTC_TIMESTAMP() ORDER BY starts_at DESC`, [shopId]);
+    definitions = rows.map(mapScheme);
+    await cacheSet(`schemes:${shopId}:active`, definitions, 300);
+  }
   const [history] = await pool.query(
     `SELECT status,queue_status FROM payment_bookings
      WHERE customer_id=? AND status IN ('accepted','paid') AND queue_status='Completed' LIMIT 1`,
@@ -228,7 +234,7 @@ export async function listShopSchemes(req, res) {
     hasOfferReservation = hasActiveNewCustomerOfferReservation(reservations);
   }
   const eligible = !hasCompletedBooking && !hasOfferReservation;
-  res.json(rows.map(mapScheme).map((scheme) => ({
+  res.json(definitions.map((scheme) => ({
     ...scheme,
     customerEligible: !scheme.newCustomerOnly || eligible,
     eligibilityMessage: scheme.newCustomerOnly && hasCompletedBooking
@@ -267,6 +273,7 @@ export async function createScheme(req, res) {
         form.happyHourEnabled && form.happyHourDays.length ? JSON.stringify(form.happyHourDays) : null, form.status],
     );
     await connection.commit();
+    await invalidateShopCache(shopId, { listing: false, detail: false, schemes: true });
     const [rows] = await pool.query(`${SELECT_SCHEME} WHERE id=?`, [id]);
     res.status(201).json({ scheme: mapScheme(rows[0]) });
   } catch (error) {
@@ -305,6 +312,7 @@ export async function updateScheme(req, res) {
         form.happyHourEnabled && form.happyHourDays.length ? JSON.stringify(form.happyHourDays) : null, form.status, schemeId, shopId],
     );
     await connection.commit();
+    await invalidateShopCache(shopId, { listing: false, detail: false, schemes: true });
     const [rows] = await pool.query(`${SELECT_SCHEME} WHERE id=?`, [schemeId]);
     res.json({ scheme: mapScheme(rows[0]) });
   } catch (error) {

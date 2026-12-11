@@ -6,6 +6,12 @@ import { writeAuditLog } from "./auditLogService.js";
 import { holdBookingsForClosure } from "./closureService.js";
 import { kickMailWorker, queueMail } from "./mailService.js";
 import { adminMessageTemplate } from "./mailTemplates.js";
+import {
+  authStateKey,
+  cacheDelete,
+  invalidateShopCache,
+  withWorkerLeaderLock,
+} from "./redisCache.js";
 
 /**
  * Admin suspension of a shop.
@@ -41,6 +47,7 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
     throw AppError.badRequest("Give a reason of at least 5 characters.", "REASON_REQUIRED");
 
   const connection = await pool.getConnection();
+  let coOwnerIds = [];
   try {
     await connection.beginTransaction();
     const [shops] = await connection.query(
@@ -54,6 +61,11 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
       throw AppError.conflict("This shop is already suspended.", "ALREADY_SUSPENDED");
     if (shop.status !== "approved")
       throw AppError.conflict("Only an approved shop can be suspended.", "SHOP_NOT_APPROVED");
+    const [coOwners] = await connection.query(
+      "SELECT id FROM shop_co_owners WHERE shop_id=?",
+      [shopId],
+    );
+    coOwnerIds = coOwners.map((row) => row.id);
 
     const now = new Date();
     const until = rule.days ? new Date(now.getTime() + rule.days * DAY_MS) : null;
@@ -100,6 +112,11 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
       metadata: { mode, until: until?.toISOString() || null, reason: cleanReason, bookingsOnHold: held.count },
     });
     await connection.commit();
+    await invalidateShopCache(shopId, { queue: true, unavailability: true });
+    await cacheDelete(
+      authStateKey("shop", shopId),
+      ...coOwnerIds.map((id) => authStateKey("co_owner", id)),
+    );
     kickMailWorker();
     return { status: "suspended", until: until?.toISOString() || null, permanent: !until, bookingsOnHold: held.count };
   } catch (error) {
@@ -116,6 +133,7 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
  */
 export async function unsuspendShop({ shopId, admin = null, automatic = false }) {
   const connection = await pool.getConnection();
+  let coOwnerIds = [];
   try {
     await connection.beginTransaction();
     const [shops] = await connection.query(
@@ -129,6 +147,11 @@ export async function unsuspendShop({ shopId, admin = null, automatic = false })
       throw AppError.conflict("This shop is not suspended.", "NOT_SUSPENDED");
     if (automatic && !shop.suspended_until)
       throw AppError.conflict("A permanent suspension can only be lifted by an admin.", "PERMANENT_SUSPENSION");
+    const [coOwners] = await connection.query(
+      "SELECT id FROM shop_co_owners WHERE shop_id=?",
+      [shopId],
+    );
+    coOwnerIds = coOwners.map((row) => row.id);
 
     await connection.query(
       "UPDATE shops SET status='approved', active=1, suspended_until=NULL, suspension_reason=NULL WHERE id=?",
@@ -156,6 +179,11 @@ export async function unsuspendShop({ shopId, admin = null, automatic = false })
       metadata: {},
     });
     await connection.commit();
+    await invalidateShopCache(shopId, { queue: true, unavailability: true });
+    await cacheDelete(
+      authStateKey("shop", shopId),
+      ...coOwnerIds.map((id) => authStateKey("co_owner", id)),
+    );
     kickMailWorker();
     return { status: "approved" };
   } catch (error) {
@@ -187,7 +215,7 @@ let timer = null;
 export function startSuspensionWatcher(logger = console) {
   if (timer) return timer;
   const run = () =>
-    liftExpiredSuspensions().catch((error) =>
+    withWorkerLeaderLock("suspension-watcher", liftExpiredSuspensions).catch((error) =>
       logger.error?.({ err: error }, "Could not lift expired suspensions"),
     );
   run();

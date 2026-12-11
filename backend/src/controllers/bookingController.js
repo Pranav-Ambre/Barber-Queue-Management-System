@@ -24,6 +24,13 @@ import {
 } from "../utils/time.js";
 import { AppError } from "../utils/AppError.js";
 import { isValidPhone, normalizePhone } from "../utils/validators.js";
+import {
+  cacheGet,
+  cacheSet,
+  invalidateQueueCache,
+  invalidateShopCache,
+  queueSnapshotKey,
+} from "../services/redisCache.js";
 
 const SERVICE_EDIT_QUEUE_STATUSES = ["Waiting", "Your Turn"];
 const ACTIVE_QUEUE_STATUSES = new Set([
@@ -32,6 +39,15 @@ const ACTIVE_QUEUE_STATUSES = new Set([
   "In Service",
   "Scheduled",
 ]);
+const dateKey = (value) => {
+  if (!value) return "";
+  if (value instanceof Date) return localDateKey(value);
+  return String(value).slice(0, 10);
+};
+const rowDateKey = (row) =>
+  row?.booking_date_string ||
+  dateKey(row?.booking_date) ||
+  localDateKey(row?.accepted_at || row?.created_at || new Date());
 
 async function setQueueStatusWithCapacity(
   booking,
@@ -108,6 +124,11 @@ async function setQueueStatusWithCapacity(
       actorRole: actor?.role || "system",
     });
     await connection.commit();
+    await invalidateQueueCache(
+      booking.shopId,
+      booking.barberId,
+      dateKey(booking.bookingDate),
+    );
   } catch (error) {
     await connection.rollback().catch(() => {});
     throw error;
@@ -473,6 +494,13 @@ export async function requestServiceEdit(req, res) {
       [...currentServices, ...services].map((service) => [service.id, service]),
     );
     await connection.commit();
+    if (status === "applied") {
+      await invalidateQueueCache(
+        booking.shop_id,
+        booking.barber_id,
+        dateKey(booking.edit_booking_date),
+      );
+    }
     res.status(201).json({
       edit: mapServiceEdit(created[0], editServices),
       totalAmount: newTotal,
@@ -712,6 +740,11 @@ export async function resolveServiceEdit(req, res) {
       [edit.id],
     );
     await connection.commit();
+    await invalidateQueueCache(
+      edit.shop_id,
+      edit.barber_id,
+      dateKey(edit.booking_date),
+    );
     await recalculateScheduledBookings({
       shopId: edit.shop_id,
       barberId: edit.barber_id,
@@ -1024,6 +1057,7 @@ export async function saveUpiSettings(req, res) {
   );
   if (!result.affectedRows)
     throw AppError.notFound("Shop not found.", "SHOP_NOT_FOUND");
+  await invalidateShopCache(String(req.body?.shopId || ""));
   res.json({ ok: true, qrUrl });
 }
 
@@ -1097,10 +1131,12 @@ export async function listQueue(req, res) {
   const isCustomer = req.user.role === "customer";
   const isCoOwner = req.user.role === "co_owner";
   const canManageQueue =
-    !isCoOwner || permissionGranted(req.coOwnerPermissions, "manage_queue");
+    !isCustomer &&
+    (!isCoOwner || permissionGranted(req.coOwnerPermissions, "manage_queue"));
   const canViewAnalytics =
     !isCoOwner || permissionGranted(req.coOwnerPermissions, "view_analytics");
   let rows = [];
+  let queueScopes = [];
   if (canManageQueue) {
     await recalculateScheduledBookings({
       shopId:
@@ -1112,22 +1148,62 @@ export async function listQueue(req, res) {
 
   if (isCustomer) {
     const ownRows = await findBookings(
-      "b.status='accepted' AND b.customer_id=? AND b.queue_status <> 'Prebooked'",
+      "b.status='accepted' AND b.customer_id=? AND COALESCE(b.queue_status,'') <> 'Prebooked'",
       [req.user.sub],
       "ORDER BY COALESCE(b.skipped_at, b.accepted_at) ASC LIMIT 100",
     );
 
     if (!ownRows.length) return res.json([]);
 
-    const queueScopes = [
+    queueScopes = [
       ...new Map(
-        ownRows.map((row) => [
-          `${row.shop_id}:${row.barber_id}`,
-          { shopId: row.shop_id, barberId: row.barber_id },
+        ownRows.map((row) => {
+          const date = rowDateKey(row);
+          return [
+            `${row.shop_id}:${row.barber_id}:${date}`,
+            {
+              shopId: row.shop_id,
+              barberId: row.barber_id,
+              date,
+            },
+          ];
+        }),
+      ).values(),
+    ];
+    const snapshots = await Promise.all(
+      queueScopes.map(({ shopId, barberId, date }) =>
+        cacheGet(queueSnapshotKey(shopId, barberId, date)),
+      ),
+    );
+    if (snapshots.every(Array.isArray)) {
+      const mine = await hydrateBookings(ownRows);
+      const ownIds = new Set(mine.map((booking) => booking.id));
+      const positions = new Map(
+        snapshots.flat().map((booking) => [booking.id, booking.queuePosition]),
+      );
+      const combined = [
+        ...mine.map((booking) => ({
+          ...booking,
+          queuePosition: positions.get(booking.id) ?? null,
+        })),
+        ...snapshots.flat().filter((booking) => !ownIds.has(booking.id)),
+      ];
+      combined.sort((a, b) =>
+        String(a.skippedAt || a.acceptedAt || "").localeCompare(
+          String(b.skippedAt || b.acceptedAt || ""),
+        ),
+      );
+      return res.json(combined);
+    }
+    const reconcileScopes = [
+      ...new Map(
+        queueScopes.map((scope) => [
+          `${scope.shopId}:${scope.barberId}`,
+          { shopId: scope.shopId, barberId: scope.barberId },
         ]),
       ).values(),
     ];
-    for (const { shopId, barberId } of queueScopes) {
+    for (const { shopId, barberId } of reconcileScopes) {
       const connection = await pool.getConnection();
       try {
         await connection.beginTransaction();
@@ -1146,17 +1222,17 @@ export async function listQueue(req, res) {
       }
     }
     const scopeSql = queueScopes
-      .map(() => "(b.shop_id=? AND b.barber_id=?)")
+      .map(() => "(b.shop_id=? AND b.barber_id=? AND b.booking_date=?)")
       .join(" OR ");
-    const scopeParams = queueScopes.flatMap((s) => [s.shopId, s.barberId]);
+    const scopeParams = queueScopes.flatMap((s) => [s.shopId, s.barberId, s.date]);
     const ownIds = ownRows.map((row) => row.id);
     const ownSql = ownIds.map(() => "?").join(",");
 
     rows = await findBookings(
-      `b.status='accepted' AND b.queue_status <> 'Prebooked' AND (
+      `b.status='accepted' AND COALESCE(b.queue_status,'') <> 'Prebooked' AND (
         b.id IN (${ownSql})
         OR (
-          b.queue_status IN ('Waiting','Your Turn','In Service','Scheduled')
+          COALESCE(b.queue_status,'Waiting') IN ('Waiting','Your Turn','In Service','Scheduled')
           AND (${scopeSql})
         )
       )`,
@@ -1168,18 +1244,19 @@ export async function listQueue(req, res) {
     // Partitioned by (shop_id, barber_id) so positions are per-queue, not global.
     if (rows.length) {
       const positionScopeSql = queueScopes
-        .map(() => "(shop_id=? AND barber_id=?)")
+        .map(() => "(shop_id=? AND barber_id=? AND booking_date=?)")
         .join(" OR ");
       const [posRows] = await pool.query(
         `SELECT id, queue_position FROM (
            SELECT id,
              ROW_NUMBER() OVER (
-               PARTITION BY shop_id, barber_id
+               PARTITION BY shop_id, barber_id, booking_date
                ORDER BY COALESCE(skipped_at, accepted_at) ASC, accepted_at ASC, id ASC
              ) AS queue_position
            FROM payment_bookings
            WHERE status='accepted'
-             AND queue_status IN ('Waiting','Your Turn','Scheduled')
+             AND deleted_at IS NULL
+             AND COALESCE(queue_status,'Waiting') IN ('Waiting','Your Turn','Scheduled')
              AND (${positionScopeSql})
          ) ranked`,
         scopeParams,
@@ -1221,7 +1298,7 @@ export async function listQueue(req, res) {
       }
     }
     rows = await findBookings(
-      `b.status='accepted' AND b.queue_status <> 'Prebooked' AND ${sql}`,
+      `b.status='accepted' AND COALESCE(b.queue_status,'') <> 'Prebooked' AND ${sql}`,
       params,
       "ORDER BY COALESCE(b.skipped_at, b.accepted_at) ASC, b.accepted_at ASC, b.id ASC LIMIT 500",
     );
@@ -1233,7 +1310,26 @@ export async function listQueue(req, res) {
   }
 
   const hydrated = await hydrateBookings(rows);
-  res.json(isCustomer ? hydrated.map((b) => redactForCustomer(b, req.user.sub)) : hydrated);
+  if (isCustomer) {
+    await Promise.all(
+      queueScopes.map(({ shopId, barberId, date }) => {
+        const snapshot = hydrated
+          .filter(
+            (booking) =>
+              String(booking.shopId) === String(shopId) &&
+              String(booking.barberId) === String(barberId) &&
+              dateKey(booking.bookingDate) === date &&
+              ["Waiting", "Your Turn", "In Service", "Scheduled"].includes(
+                booking.queueStatus,
+              ),
+          )
+          .map((booking) => redactForCustomer(booking, "__cache_projection__"));
+        return cacheSet(queueSnapshotKey(shopId, barberId, date), snapshot, 4);
+      }),
+    );
+    return res.json(hydrated.map((booking) => redactForCustomer(booking, req.user.sub)));
+  }
+  res.json(hydrated);
 }
 
 /**
@@ -1582,6 +1678,11 @@ export async function setQueueStatus(req, res) {
     } finally {
       connection.release();
     }
+    await invalidateQueueCache(
+      booking.shopId,
+      booking.barberId,
+      dateKey(booking.bookingDate),
+    );
     requestScheduledQueueRecalculation({
       shopId: booking.shopId,
       barberId: booking.barberId,

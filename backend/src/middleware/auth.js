@@ -1,5 +1,10 @@
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
+import {
+  authStateKey,
+  cacheGet,
+  cacheSet,
+} from "../services/redisCache.js";
 
 export async function auth(req, res, next) {
   let claims;
@@ -13,7 +18,11 @@ export async function auth(req, res, next) {
 
   try {
     let active = false;
-    if (["customer", "owner", "admin"].includes(claims.role)) {
+    const key = authStateKey(claims.role, claims.sub);
+    const cached = await cacheGet(key);
+    if (cached?.active === true) {
+      active = true;
+    } else if (["customer", "owner", "admin"].includes(claims.role)) {
       const [rows] = await pool.query(
         "SELECT id,role,status FROM users WHERE id=? LIMIT 1",
         [claims.sub],
@@ -44,6 +53,7 @@ export async function auth(req, res, next) {
 
     if (!active)
       return res.status(401).json({ message: "Authentication required." });
+    await cacheSet(key, { active: true }, 45);
     req.user = claims;
     next();
   } catch (error) {

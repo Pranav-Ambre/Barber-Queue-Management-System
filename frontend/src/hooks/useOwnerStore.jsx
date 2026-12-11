@@ -85,6 +85,7 @@ const normalizeDbShop = (raw) => {
     barbers: barbersList,
     barberCount: barbersList.length,
     queues,
+    queueSummary: raw.queueSummary || {},
     payments: raw.payments || [],
     reviewsList: raw.reviewsList || raw.reviews || [],
     reviews: raw.reviewsList || raw.reviews || [],
@@ -122,7 +123,143 @@ const blankShop = (s) => ({
   loginEmail: s.loginEmail || "",
   loginPassword: s.loginPassword || "",
   barberCount: s.barberCount || 0,
+  queueSummary: s.queueSummary || {},
 });
+
+function applyQueueRowsToShops(shopList = [], rows = []) {
+  let changed = false;
+  const shops = shopList.map((shop) => {
+    const mine = rows.filter((b) => b.shopId === shop.id);
+    const queues = { ...(shop.queues || {}) };
+    const payments = [...(shop.payments || [])];
+    const customers = new Set(shop.customers || []);
+    for (const b of mine) {
+      const entryId = b.queueId || `q-${b.id}`;
+      const person =
+        b.beneficiary?.isSelf === false
+          ? { ...b.beneficiary }
+          : {
+              name: b.customerName,
+              mobile: b.beneficiary?.mobile || "",
+              email: b.beneficiary?.email || "",
+              isSelf: true,
+            };
+      const status = b.queueStatus || "Waiting";
+      const entry = {
+        id: entryId,
+        bookingId: b.id,
+        token: b.token,
+        customerId: b.customerId,
+        name: b.customerName,
+        beneficiary: person,
+        beneficiaryKey: person.isSelf
+          ? `user:${b.customerId}`
+          : `mobile:${person.mobile || person.email || String(person.name || "").toLowerCase()}`,
+        services: (b.services || []).map((x) => ({
+          id: x.id,
+          name: x.name,
+          price: Number(x.price),
+          duration: Number(x.duration),
+          quantity: Number(x.quantity || 1),
+        })),
+        freeServices: b.freeServices || [],
+        service: b.services?.[0]?.id || b.serviceIds?.[0],
+        serviceDuration: b.durationMinutes,
+        barberId: b.barberId,
+        shopId: b.shopId,
+        status,
+        arrival: "ontime",
+        paymentStatus: "Successful",
+        paymentAmount: b.totalAmount ?? b.amount,
+        bookingDate: b.bookingDate,
+        scheduledTime: b.scheduledTime,
+        isSameDayScheduled: b.isSameDayScheduled,
+        joinedAt: new Date(
+          b.acceptedAt || b.paidAt || Date.now(),
+        ).getTime(),
+        createdAt: b.acceptedAt || b.paidAt || new Date().toISOString(),
+        ...(b.queuePosition
+          ? { queuePosition: Number(b.queuePosition) }
+          : {}),
+        ...(b.closureChoice ? { closureChoice: b.closureChoice } : {}),
+        skipCount: b.skipCount || 0,
+        ...(b.skippedAt ? { skippedAt: b.skippedAt } : {}),
+        ...(b.completedAt ? { completedAt: b.completedAt } : {}),
+      };
+      const list = queues[b.barberId] || [];
+      const old = list.find((e) => e.id === entry.id);
+      const merged = old ? { ...old, ...entry, status } : entry;
+      if (!old || JSON.stringify(old) !== JSON.stringify(merged))
+        changed = true;
+      queues[b.barberId] = old
+        ? list.map((e) => (e.id === entry.id ? merged : e))
+        : [...list, merged];
+      if (b.paymentId && !payments.some((x) => x.queueId === entry.id)) {
+        const paidAt = new Date(
+          b.acceptedAt || b.paymentSubmittedAt || Date.now(),
+        );
+        payments.push({
+          id: `TXN-${b.paymentId}`,
+          customerId: b.customerId,
+          customer: b.customerName,
+          beneficiary: person.name,
+          service: (b.services || []).map((x) => x.name).join(" + "),
+          barber: b.barberName,
+          amount: b.amount,
+          date: paidAt.toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          }),
+          time: paidAt.toLocaleTimeString("en-IN", {
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+          status: status === "Cancelled" ? "Cancelled" : "Successful",
+          paymentMethod: "UPI QR",
+          shopId: b.shopId,
+          queueId: entry.id,
+          queueStatus: status,
+          paymentReference: b.paymentId,
+        });
+        changed = true;
+      }
+      customers.add(b.customerId);
+    }
+    // Server order is authoritative for booking-backed entries (skips move a ticket to the end).
+    for (const barberId of Object.keys(queues)) {
+      const list = queues[barberId];
+      const fromServer = mine
+        .filter((b) => b.barberId === barberId)
+        .map((b) => list.find((e) => e.id === (b.queueId || `q-${b.id}`)))
+        .filter(Boolean);
+      const beforeOrder = list
+        .map((entry) => `${entry.id}:${entry.status}`)
+        .join("|");
+      const nextQueue = fromServer;
+      const afterOrder = nextQueue
+        .map((entry) => `${entry.id}:${entry.status}`)
+        .join("|");
+      if (beforeOrder !== afterOrder) changed = true;
+      queues[barberId] = nextQueue;
+    }
+    return { ...shop, queues, payments, customers: [...customers] };
+  });
+  return { shops, changed };
+}
+
+function applyQueueSummaryToShops(shopList = [], summaryByShop = {}) {
+  let changed = false;
+  const shops = shopList.map((shop) => {
+    const nextSummary = summaryByShop?.[shop.id] || {};
+    if (JSON.stringify(shop.queueSummary || {}) === JSON.stringify(nextSummary)) {
+      return shop;
+    }
+    changed = true;
+    return { ...shop, queueSummary: nextSummary };
+  });
+  return { shops, changed };
+}
 
 const defaultState = () => ({
   owner: null,
@@ -144,6 +281,8 @@ export function OwnerProvider({ children }) {
   const [shopLoadError, setShopLoadError] = useState("");
   const bookingLock = useRef(false);
   const syncRef = useRef(null);
+  const latestQueueRowsRef = useRef(null);
+  const latestQueueSummaryRef = useRef(null);
   const [pendingBookings, setPendingBookings] = useState([]);
   const [serverNotes, setServerNotes] = useState([]);
   const [myBookings, setMyBookings] = useState([]);
@@ -232,30 +371,53 @@ export function OwnerProvider({ children }) {
           sessionRole === "admin"
             ? api.get("/auth/users", { toastOnError: false })
             : Promise.resolve(null);
-        const [shopsRes, usersRes] = await Promise.allSettled([
+        const summaryReq =
+          sessionRole === "customer"
+            ? api.get("/shops/queue-summary", { toastOnError: false })
+            : Promise.resolve(null);
+        const [shopsRes, usersRes, summaryRes] = await Promise.allSettled([
           shopsReq,
           usersReq,
+          summaryReq,
         ]);
         if (cancelled) return;
         if (usersRes.status === "fulfilled" && usersRes.value)
           setServerUsers(usersRes.value.data || []);
+        if (summaryRes.status === "fulfilled" && summaryRes.value?.data)
+          latestQueueSummaryRef.current = summaryRes.value.data;
         if (shopsRes.status === "rejected") throw shopsRes.reason;
-        // 304 Not Modified: shops haven't changed — skip the setState entirely.
-        if (shopsRes.value?.status === 304) return;
+        // 304 Not Modified: shops haven't changed — only update summary if fetched.
+        if (shopsRes.value?.status === 304) {
+          if (latestQueueSummaryRef.current) {
+            setState((p) => {
+              const { shops, changed } = applyQueueSummaryToShops(
+                p.shops,
+                latestQueueSummaryRef.current,
+              );
+              return changed ? { ...p, shops } : p;
+            });
+          }
+          return;
+        }
         // Store the new ETag for the next refresh
         const newETag = shopsRes.value?.headers?.etag;
         if (newETag) shopsETag = newETag;
         const results = [shopsRes.value];
         const serverShops = (results[0].data || []).map(normalizeDbShop);
         setState((p) => {
-          // Queue entries are fetched from the booking API and must not be
-          // carried forward from stale in-memory state.
+          // Queue entries are fetched from the booking API and merged cleanly
+          // even when /bookings/queue resolves before /shops.
           const mergeRuntimeData = (serverShop) => {
             const localShop = p.shops.find((x) => x.id === serverShop.id);
             if (!localShop) return serverShop;
             return {
               ...serverShop,
-              queues: serverShop.queues || {},
+              queues:
+                latestQueueRowsRef.current === null
+                  ? localShop.queues || serverShop.queues || {}
+                  : serverShop.queues || {},
+              queueSummary:
+                localShop.queueSummary || serverShop.queueSummary || {},
               payments: localShop.payments || serverShop.payments || [],
               reviewsList: mergeReviews(
                 localShop.reviewsList,
@@ -286,6 +448,16 @@ export function OwnerProvider({ children }) {
           };
 
           const mergedServerShops = serverShops.map(mergeRuntimeData);
+          const withLiveData = (shopList) => {
+            let next = shopList;
+            if (latestQueueRowsRef.current !== null) {
+              next = applyQueueRowsToShops(next, latestQueueRowsRef.current).shops;
+            }
+            if (latestQueueSummaryRef.current !== null) {
+              next = applyQueueSummaryToShops(next, latestQueueSummaryRef.current).shops;
+            }
+            return next;
+          };
 
           if (sessionRole === "owner") {
             const mineIds = new Set(mergedServerShops.map((x) => x.id));
@@ -303,19 +475,19 @@ export function OwnerProvider({ children }) {
             else sessionStorage.removeItem("ownerCurrentShopId");
             return {
               ...p,
-              shops: [...mergedServerShops, ...localOther],
+              shops: withLiveData([...mergedServerShops, ...localOther]),
               currentShopId: currentId,
             };
           }
           if (sessionRole === "admin")
-            return { ...p, shops: mergedServerShops };
+            return { ...p, shops: withLiveData(mergedServerShops) };
           const approved = mergedServerShops.filter(
             (x) => x.status === "approved" && x.active,
           );
           const nonServer = p.shops.filter(
             (x) => !serverShops.some((y) => y.id === x.id),
           );
-          return { ...p, shops: [...approved, ...nonServer] };
+          return { ...p, shops: withLiveData([...approved, ...nonServer]) };
         });
       } catch (error) {
         if (!cancelled)
@@ -1103,148 +1275,56 @@ export function OwnerProvider({ children }) {
     });
     // The queue lives in MySQL: every accepted booking is a queue entry, so the customer, the owner and the
     // shop login all see the same ticket and status, on any device.
-    const mergeQueue = (rows) =>
+    const mergeQueue = (rows) => {
+      latestQueueRowsRef.current = rows;
       setState((p) => {
-        let changed = false;
-        const shops = p.shops.map((shop) => {
-          const mine = rows.filter((b) => b.shopId === shop.id);
-          const queues = { ...(shop.queues || {}) };
-          const payments = [...(shop.payments || [])];
-          const customers = new Set(shop.customers || []);
-          for (const b of mine) {
-            const person =
-              b.beneficiary?.isSelf === false
-                ? { ...b.beneficiary }
-                : {
-                    name: b.customerName,
-                    mobile: b.beneficiary?.mobile || "",
-                    email: b.beneficiary?.email || "",
-                    isSelf: true,
-                  };
-            const status = b.queueStatus || "Waiting";
-            const entry = {
-              id: b.queueId,
-              bookingId: b.id,
-              token: b.token,
-              customerId: b.customerId,
-              name: b.customerName,
-              beneficiary: person,
-              beneficiaryKey: person.isSelf
-                ? `user:${b.customerId}`
-                : `mobile:${person.mobile || person.email || String(person.name || "").toLowerCase()}`,
-              services: (b.services || []).map((x) => ({
-                id: x.id,
-                name: x.name,
-                price: Number(x.price),
-                duration: Number(x.duration),
-                quantity: Number(x.quantity || 1),
-              })),
-              freeServices: b.freeServices || [],
-              service: b.services?.[0]?.id || b.serviceIds?.[0],
-              serviceDuration: b.durationMinutes,
-              barberId: b.barberId,
-              shopId: b.shopId,
-              status,
-              arrival: "ontime",
-              paymentStatus: "Successful",
-              paymentAmount: b.totalAmount ?? b.amount,
-              bookingDate: b.bookingDate,
-              scheduledTime: b.scheduledTime,
-              isSameDayScheduled: b.isSameDayScheduled,
-              joinedAt: new Date(
-                b.acceptedAt || b.paidAt || Date.now(),
-              ).getTime(),
-              createdAt: b.acceptedAt || b.paidAt || new Date().toISOString(),
-              ...(b.queuePosition
-                ? { queuePosition: Number(b.queuePosition) }
-                : {}),
-              ...(b.closureChoice ? { closureChoice: b.closureChoice } : {}),
-              skipCount: b.skipCount || 0,
-              ...(b.skippedAt ? { skippedAt: b.skippedAt } : {}),
-              ...(b.completedAt ? { completedAt: b.completedAt } : {}),
-            };
-            const list = queues[b.barberId] || [];
-            const old = list.find((e) => e.id === entry.id);
-            const merged = old ? { ...old, ...entry, status } : entry;
-            if (!old || JSON.stringify(old) !== JSON.stringify(merged))
-              changed = true;
-            queues[b.barberId] = old
-              ? list.map((e) => (e.id === entry.id ? merged : e))
-              : [...list, merged];
-            if (b.paymentId && !payments.some((x) => x.queueId === entry.id)) {
-              const paidAt = new Date(
-                b.acceptedAt || b.paymentSubmittedAt || Date.now(),
-              );
-              payments.push({
-                id: `TXN-${b.paymentId}`,
-                customerId: b.customerId,
-                customer: b.customerName,
-                beneficiary: person.name,
-                service: (b.services || []).map((x) => x.name).join(" + "),
-                barber: b.barberName,
-                amount: b.amount,
-                date: paidAt.toLocaleDateString("en-IN", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                }),
-                time: paidAt.toLocaleTimeString("en-IN", {
-                  hour: "numeric",
-                  minute: "2-digit",
-                }),
-                status: status === "Cancelled" ? "Cancelled" : "Successful",
-                paymentMethod: "UPI QR",
-                shopId: b.shopId,
-                queueId: entry.id,
-                queueStatus: status,
-                paymentReference: b.paymentId,
-              });
-              changed = true;
-            }
-            customers.add(b.customerId);
-          }
-          // Server order is authoritative for booking-backed entries (skips move a ticket to the end).
-          for (const barberId of Object.keys(queues)) {
-            const list = queues[barberId];
-            const fromServer = mine
-              .filter((b) => b.barberId === barberId)
-              .map((b) => list.find((e) => e.id === b.queueId))
-              .filter(Boolean);
-            const beforeOrder = list
-              .map((entry) => `${entry.id}:${entry.status}`)
-              .join("|");
-            const nextQueue = fromServer;
-            const afterOrder = nextQueue
-              .map((entry) => `${entry.id}:${entry.status}`)
-              .join("|");
-            if (beforeOrder !== afterOrder) changed = true;
-            queues[barberId] = nextQueue;
-          }
-          return { ...shop, queues, payments, customers: [...customers] };
-        });
+        const { shops, changed } = applyQueueRowsToShops(p.shops, rows);
         return changed ? { ...p, shops } : p;
       });
+    };
+    const mergeQueueSummary = (summary) => {
+      latestQueueSummaryRef.current = summary;
+      setState((p) => {
+        const { shops, changed } = applyQueueSummaryToShops(p.shops, summary);
+        return changed ? { ...p, shops } : p;
+      });
+    };
     const run = async () => {
       // Skip polling when the tab is hidden — saves DB load and battery.
       // The next poll fires immediately once the tab becomes visible again.
       if (document.visibilityState === "hidden") return;
-      try {
-        const [notes, bookings, queueRows] = await Promise.all([
+      const refresh = (request, apply) =>
+        request.then(({ data }) => {
+          if (!stopped) apply(data);
+        });
+      await Promise.allSettled([
+        refresh(
           api.get("/notifications/mine", { toastOnError: false }),
+          (data) => setServerNotes((data || []).map(toNote)),
+        ),
+        refresh(
           api.get(
             sessionRole === "customer" ? "/bookings/mine" : "/bookings/pending",
             { toastOnError: false },
           ),
+          (data) => {
+            if (sessionRole === "customer") setMyBookings(data || []);
+            else setPendingBookings(data || []);
+          },
+        ),
+        refresh(
           api.get("/bookings/queue", { toastOnError: false }),
-        ]);
-        if (stopped) return;
-        mergeQueue(queueRows.data || []);
-        setServerNotes((notes.data || []).map(toNote));
-        if (sessionRole === "customer") setMyBookings(bookings.data || []);
-        else setPendingBookings(bookings.data || []);
-      } catch {
-        /* offline or session expired: keep the last known data */
-      }
+          (data) => mergeQueue(data || []),
+        ),
+        ...(sessionRole === "customer"
+          ? [
+              refresh(
+                api.get("/shops/queue-summary", { toastOnError: false }),
+                (data) => mergeQueueSummary(data || {}),
+              ),
+            ]
+          : []),
+      ]);
     };
     syncRef.current = run;
     run();
@@ -1394,13 +1474,18 @@ export function OwnerProvider({ children }) {
     return data.booking;
   };
 
+  const activeCustomerId =
+    sessionRole === "customer"
+      ? state.customer?.id || sessionUser?.id
+      : state.customer?.id;
+
   const customerQueues = useMemo(() => {
-    if (!state.customer?.id) return [];
+    if (!activeCustomerId) return [];
     const rows = [];
     for (const s of state.shops)
       for (const [barberId, q] of Object.entries(s.queues || {})) {
         for (const e of q) {
-          if (e.customerId !== state.customer.id) continue;
+          if (e.customerId !== activeCustomerId) continue;
           const barber = s.barbersList.find((b) => b.id === barberId);
           rows.push({
             shop: s,
@@ -1428,7 +1513,7 @@ export function OwnerProvider({ children }) {
         new Date(b.entry.createdAt || 0) - new Date(a.entry.createdAt || 0)
       );
     });
-  }, [state.shops, state.customer?.id]);
+  }, [state.shops, activeCustomerId]);
 
   const customerQueue = useMemo(
     () =>

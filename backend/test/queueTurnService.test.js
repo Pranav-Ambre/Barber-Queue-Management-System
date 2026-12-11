@@ -53,3 +53,25 @@ test("keeps the active service and demotes any stale Your Turn until service end
     ["Waiting", "stale-turn"],
   ]);
 });
+
+test("includes accepted legacy bookings with no queue status", async () => {
+  const connection = connectionFor([
+    { id: "legacy", status: "accepted", queue_status: null },
+  ]);
+
+  await reconcileQueueTurn(connection, {
+    shopId: "shop-1",
+    barberId: "barber-1",
+  });
+
+  const queueRead = connection.statements.find((item) =>
+    item.sql.includes("SELECT id,status,queue_status"),
+  );
+  const updates = connection.statements.filter((item) =>
+    item.sql.includes("UPDATE payment_bookings SET queue_status=?"),
+  );
+  assert.match(queueRead.sql, /COALESCE\(queue_status,'Waiting'\)/);
+  assert.deepEqual(updates.map((item) => item.params), [
+    ["Your Turn", "legacy"],
+  ]);
+});

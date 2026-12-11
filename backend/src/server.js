@@ -32,6 +32,7 @@ import {
   validateCorsEnvironment,
 } from "./config/httpSecurity.js";
 import { apiRateLimiter } from "./middleware/rateLimit.js";
+import { closeRedis } from "./services/redisCache.js";
 
 dotenv.config();
 
@@ -117,6 +118,9 @@ export function setupGracefulShutdown(server) {
         logger.info("Closing database connection pool...");
         await pool.end();
         logger.info("Database connection pool closed.");
+
+        await closeRedis();
+        logger.info("Redis connection closed.");
 
         logger.info("Graceful shutdown completed successfully.");
         clearTimeout(forceExitTimer);

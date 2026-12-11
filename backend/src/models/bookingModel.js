@@ -98,7 +98,7 @@ export async function hydrateBookings(rows) {
       orderId: null,
       paymentId: row.payment_reference || null,
       token: row.token || null,
-      queueId: row.queue_id || null,
+      queueId: row.queue_id || (row.status === "accepted" ? `q-${row.id}` : null),
       queuePosition: Number(row.queue_position || 0) || null,
       failureReason: row.failure_reason || "",
       refundStatus: row.refund_status || null,

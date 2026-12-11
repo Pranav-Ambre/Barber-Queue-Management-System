@@ -4,7 +4,7 @@ import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
 import { Badge, Rating } from "../../components/common/ui";
 import SearchableServiceSelector from "../../components/common/SearchableServiceSelector";
-import { activeOf, etaFor } from "../../utils/ownerEta";
+import { queueStatsFor } from "../../utils/ownerEta";
 import {
   isShopOpenNow,
   getTemporaryClosure,
@@ -197,13 +197,10 @@ export default function Booking() {
   const barber = shopBarbers.find(
     (b) => b.id === (solo ? shopBarbers[0]?.id : bid),
   );
-  const wait = barber
-    ? etaFor(
-        shop?.servicesList || [],
-        shop?.queues?.[barber.id] || [],
-        activeOf(shop?.queues?.[barber.id] || []).length,
-      )
-    : 0;
+  const barberStats = barber
+    ? queueStatsFor(shop?.servicesList || [], shop, barber)
+    : { count: 0, wait: 0 };
+  const wait = barberStats.wait;
 
   const beneficiaryBody = () =>
     forWhom === "self"
@@ -798,11 +795,10 @@ export default function Booking() {
           ) : (
             shopBarbers.map((b) => {
               const off = b.status !== "Available";
-              const q = activeOf(shop.queues?.[b.id] || []);
-              const bwait = etaFor(
+              const { count: aheadCount, wait: bwait } = queueStatsFor(
                 shop.servicesList,
-                shop.queues?.[b.id] || [],
-                q.length,
+                shop,
+                b,
               );
               return (
                 <button
@@ -820,7 +816,7 @@ export default function Booking() {
                     <b className="text-base">{b.name}</b>{" "}
                     {b.rating ? <Rating v={b.rating} /> : null}
                     <br />
-                    {off ? b.status : `${q.length} ahead · ~${bwait} min`}
+                    {off ? b.status : `${aheadCount} ahead · ~${bwait} min`}
                   </div>
                   <Badge tone={off ? "warn" : "ok"}>{b.status}</Badge>
                 </button>
@@ -860,7 +856,7 @@ export default function Booking() {
           <Row k="Booking date" v={formatDateDisplay(bookingDate, true)} />
           <Row
             k="Customers ahead"
-            v={activeOf(shop.queues?.[barber.id] || []).length}
+            v={barberStats.count}
           />
           <Row k="Estimated wait" v={`${wait} min`} />
           <Row k="Total" v={`₹${total}`} />
@@ -1264,17 +1260,13 @@ function SmartTimeSlotPicker({
 
   // Total active queue across ALL barbers at this shop
   const totalActiveQueue = useMemo(() => {
-    if (!shopQueues) return 0;
-    const ACTIVE = ["Waiting", "Your Turn", "In Service"];
-    return Object.values(shopQueues).reduce(
-      (sum, entries) =>
-        sum +
-        (Array.isArray(entries)
-          ? entries.filter((e) => ACTIVE.includes(e.status)).length
-          : 0),
+    if (!shop) return 0;
+    const services = shop.servicesList || [];
+    return (shop.barbersList || []).reduce(
+      (sum, b) => sum + queueStatsFor(services, shop, b).count,
       0,
     );
-  }, [shopQueues]);
+  }, [shop]);
   const queueIsEmpty = totalActiveQueue === 0;
 
   // ── Queue-clear time suggestion ──────────────────────────────────────────
@@ -1282,16 +1274,12 @@ function SmartTimeSlotPicker({
   // If that estimated free-slot falls within an open shift on the booking date,
   // offer it as a "Today ~X PM · Queue clears" one-click button.
   const queueClearSuggestion = useMemo(() => {
-    if (!shop || !shopQueues || !bookingDate) return null;
+    if (!shop || !bookingDate) return null;
     const services = shop.servicesList || [];
 
     // Compute per-barber total ETA in minutes
-    const etaList = Object.values(shopQueues)
-      .map((entries) => {
-        const active = activeOf(entries || []);
-        if (!active.length) return 0;
-        return etaFor(services, entries, active.length);
-      })
+    const etaList = (shop.barbersList || [])
+      .map((b) => queueStatsFor(services, shop, b).wait)
       .filter((eta) => eta > 0);
 
     // No one in queue – nothing to compute

@@ -161,6 +161,16 @@ export default function MyQueue() {
     (booking) => booking.status === "payment_submitted",
   );
 
+  useEffect(() => {
+    if (!hasAcceptedBooking || customerQueues.length) return undefined;
+    refreshBookings();
+    const retry = setInterval(() => {
+      refreshBookings();
+    }, 2000);
+    return () => clearInterval(retry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAcceptedBooking, customerQueues.length]);
+
   if (!customerQueues.length)
     return (
       <>

@@ -6,6 +6,10 @@ import {
 } from "../utils/time.js";
 import { hasQueueCapacity } from "./queueCapacityService.js";
 import { reconcileQueueTurn } from "./queueTurnService.js";
+import {
+  invalidateQueueCache,
+  withWorkerLeaderLock,
+} from "./redisCache.js";
 
 const ACTIVE_QUEUE_STATUSES = ["Waiting", "Your Turn", "In Service"];
 const EXCLUDED_STATUSES = [
@@ -149,7 +153,7 @@ export async function recalculateScheduledBookings({
   }
 
   const [rows] = await pool.query(
-    `SELECT DISTINCT b.barber_id
+    `SELECT DISTINCT b.shop_id,b.barber_id
      FROM payment_bookings b
      WHERE ${filters.join(" AND ")}`,
     params,
@@ -160,8 +164,12 @@ export async function recalculateScheduledBookings({
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      inserted += await processBarber(connection, row.barber_id, date, now);
+      const changed = await processBarber(connection, row.barber_id, date, now);
+      inserted += changed;
       await connection.commit();
+      if (changed) {
+        await invalidateQueueCache(row.shop_id, row.barber_id, date);
+      }
     } catch (error) {
       await connection.rollback().catch(() => {});
       throw error;
@@ -191,7 +199,7 @@ export function startScheduledQueueWorker({
     if (running) return;
     running = true;
     try {
-      await recalculateScheduledBookings();
+      await withWorkerLeaderLock("scheduled-queue", recalculateScheduledBookings);
     } catch (error) {
       console.error("[scheduled-queue] worker failed:", error.message);
     } finally {

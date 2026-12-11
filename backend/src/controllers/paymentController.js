@@ -31,6 +31,10 @@ import {
   isValidName,
   normalizePhone,
 } from "../utils/validators.js";
+import {
+  acquireRedisLock,
+  releaseRedisLock,
+} from "../services/redisCache.js";
 
 const REBOOK_BLOCK_MINUTES = 30;
 const AMOUNT_WINDOW_MINUTES = 15;
@@ -717,6 +721,7 @@ export async function paymentQuote(req, res) {
 // The server recalculates prices, beneficiary rules, duplicate rules and the amount before creating the booking.
 export async function submitPayment(req, res) {
   const connection = await pool.getConnection();
+  let submitLock;
   try {
     await connection.beginTransaction();
 
@@ -873,6 +878,22 @@ export async function submitPayment(req, res) {
         finalAmount.toFixed(2),
       ].join("|"),
     );
+    const lockKey = `lock:paysubmit:${customerId}:${requestHash}`;
+    const lockToken = crypto.randomUUID();
+    const lockAcquired = await acquireRedisLock(lockKey, 15, lockToken);
+    if (lockAcquired === false) {
+      const [existing] = await connection.query(
+        `SELECT id FROM payment_bookings
+         WHERE customer_id=? AND request_hash=? AND status='payment_submitted'
+         LIMIT 1`,
+        [customerId, requestHash],
+      );
+      throw Object.assign(
+        new Error("This payment submission is already being checked by the shop."),
+        { status: 409, ...(existing[0] ? { bookingId: existing[0].id } : {}) },
+      );
+    }
+    if (lockAcquired === true) submitLock = { key: lockKey, token: lockToken };
 
     const [recentSame] = await connection.query(
       `SELECT id FROM payment_bookings
@@ -969,6 +990,7 @@ export async function submitPayment(req, res) {
     await connection.rollback().catch(() => {});
     throw error;
   } finally {
+    if (submitLock) await releaseRedisLock(submitLock.key, submitLock.token);
     connection.release();
   }
 }

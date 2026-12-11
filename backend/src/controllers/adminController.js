@@ -6,12 +6,15 @@ import { draftComplaintEmail } from "../services/groqService.js";
 import { kickMailWorker, queueMailBatch } from "../services/mailService.js";
 import { adminMessageTemplate } from "../services/mailTemplates.js";
 import { suspendShop, unsuspendShop } from "../services/suspensionService.js";
+import { cacheGet, cacheSet } from "../services/redisCache.js";
 
 const iso = (v) => (v ? new Date(v).toISOString() : null);
 
 /* ----------------------------- read-only lists ----------------------------- */
 
 export async function overview(_req, res) {
+  const cached = await cacheGet("admin:overview");
+  if (cached) return res.json(cached);
   const [[row]] = await pool.query(
     `SELECT
        (SELECT COUNT(*) FROM shops) AS shops,
@@ -23,7 +26,9 @@ export async function overview(_req, res) {
        (SELECT COUNT(*) FROM complaints WHERE status IN ('open','investigating')) AS openComplaints,
        (SELECT COALESCE(SUM(amount),0) FROM payment_bookings WHERE status='accepted' AND (refund_status IS NULL OR refund_status<>'completed')) AS revenue`,
   );
-  res.json({ ...row, revenue: Number(row.revenue) });
+  const data = { ...row, revenue: Number(row.revenue) };
+  await cacheSet("admin:overview", data, 45);
+  res.json(data);
 }
 
 export async function listPayments(_req, res) {

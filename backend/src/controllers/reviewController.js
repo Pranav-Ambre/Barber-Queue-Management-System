@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { pool } from "../config/db.js";
 import { AppError } from "../utils/AppError.js";
+import { invalidateShopCache } from "../services/redisCache.js";
 
 // A review belongs to a COMPLETED queue entry (an accepted booking) of the signed-in customer.
 export async function createReview(req, res) {
@@ -26,6 +27,7 @@ export async function createReview(req, res) {
       [id, shopId, req.user.sub, queueId, rating, text],
     );
 
+    await invalidateShopCache(shopId, { rating: true });
     res.status(201).json({ ok: true, id });
   } catch (error) {
     if (error.code === "ER_DUP_ENTRY") {
