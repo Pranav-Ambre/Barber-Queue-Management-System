@@ -12,7 +12,7 @@ A role-based full-stack web application that replaces walk-in chaos with transpa
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0.16%2B-4479A1?logo=mysql&logoColor=white)
 ![Tailwind](https://img.shields.io/badge/Tailwind-3-06B6D4?logo=tailwindcss&logoColor=white)
-![Tests](https://img.shields.io/badge/backend%20tests-92%20passing-2EA44F)
+![Tests](https://img.shields.io/badge/backend%20tests-106%20passing-2EA44F)
  
 </div>
  
@@ -60,7 +60,7 @@ Barbershops run on walk-ins. Customers do not know how long they will wait, and 
 - Browse approved shops with services, barbers, photos, offers and ratings.
 - Book for **yourself or another person** (beneficiary), for now or a scheduled time.
 - Server-generated **price quote**, then pay via the shop's **UPI QR** and submit the reference.
-- Live **queue position, status and ETA** (refreshes every 8 to 10 s).
+- Live **queue position, status and ETA**, pushed to the browser over **Server-Sent Events** (no polling).
 - Request service changes, review completed visits, raise complaints.
 - Sign in with **email OTP or password**; profile shows recent bookings, payments, complaints and reviews.
  
@@ -90,7 +90,7 @@ Barbershops run on walk-ins. Customers do not know how long they will wait, and 
 | Layer | Technology | Why we chose it |
 |---|---|---|
 | Frontend | **React 19, Vite 8, React Router 7, Tailwind CSS 3, Axios** | Component-based role layouts, fast builds and HMR, utility-first styling, centralised HTTP client with JWT handling. |
-| Backend | **Node.js (ES modules), Express 5** | One language across the stack; async I/O suits polling and email workloads; Express 5 handles async errors natively. |
+| Backend | **Node.js (ES modules), Express 5** | One language across the stack; async I/O suits long-lived SSE streams and email workloads; Express 5 handles async errors natively. |
 | Database | **MySQL 8.0.16+** | Relational integrity for money and bookings: transactions, `SELECT ... FOR UPDATE` row locks, foreign keys, `CHECK` constraints, composite indexes. |
 | Validation | **Zod 4** | Runtime schemas as a single source of truth, with coercion and clear errors. |
 | Auth | **JWT + bcryptjs** | Stateless sessions with short-lived tokens; salted password and OTP hashes. |
@@ -119,7 +119,7 @@ flowchart LR
   subgraph FE["Frontend (React 19 + Vite)"]
     R[React Router<br/>role-based layouts]
     H[Hooks: useAuth, useOwnerStore, useLiveWait]
-    AX[Axios client<br/>JWT, polling 8-10 s]
+    AX[Axios client<br/>JWT + SSE stream]
   end
  
   subgraph BE["Backend (Node.js + Express 5)"]
@@ -161,7 +161,7 @@ flowchart TD
   F -- not found --> H["decline<br/>status = rejected"]
   G --> I[Audit log + in-app notification<br/>email queued in mail_outbox]
   H --> I
-  I --> J[Customer polls: position, status, ETA]
+  I --> J[Customer is pushed live updates over SSE: position, status, ETA]
   J --> K[Shop advances: Your Turn, In Service, Completed]
   K --> L[Customer reviews visit or files complaint]
 ```
@@ -244,7 +244,31 @@ Queue statuses: `Waiting`, `Your Turn`, `In Service`, `Scheduled`, `Prebooked`, 
 | **Idempotent writes** | `INSERT IGNORE` and `ON DUPLICATE KEY UPDATE` where repeated writes are expected. |
 | **Lean reads** | Column-specific `SELECT` and `LIMIT 1` for lookups. |
  
-A Redis caching plan (what to cache, what not to, TTLs) is documented in [`CACHING_README.md`](CACHING_README.md).
+Real-time delivery and the shop-list cache are described in section 9.1 below.
+
+### 9.1 Real-time updates (Server-Sent Events) and caching
+
+**How live updates work.** The old 8 s / 4 s polling loops were replaced by one SSE stream per browser tab.
+
+1. After sign-in the browser calls `POST /api/events/ticket` (normal `Authorization: Bearer`) and receives a 30-second, single-use ticket. `EventSource` cannot send headers, and the real token must not sit in a URL.
+2. It opens `GET /api/events/stream?ticket=...` (`text/event-stream`). The server re-checks that the account is still active, then registers the connection under `user:<id>`, `shop:<id>` and `role:customer` keys.
+3. When data changes, the server publishes a tiny signal such as `{"topics":["bookings","notifications"]}` to exactly the people involved (the booking's customer, the shop's staff and owner, and the customers queueing at that shop).
+4. The browser re-reads only the affected data through the **same REST endpoints as before**, so permission checks, redaction and response shapes are unchanged.
+
+| Topic | Meaning | Re-read by the browser |
+|---|---|---|
+| `bookings` | booking list or queue changed | `/bookings/mine` or `/pending`, plus `/bookings/queue` |
+| `notifications` | in-app notifications changed | `/notifications/mine` |
+| `serviceEdits` | a service-edit request was made or answered | `/bookings/service-edits/mine` or `/pending` |
+| `shops` | the public shop list changed | `/shops` (ETag, so usually a 304) |
+
+Publishing happens **after the database commit** (route-level `emitAfter` middleware, or right after `commit()` in services and background workers), so a browser never re-reads data that is not visible yet.
+
+**Reliability.** Bursts are coalesced (50 ms). The server pings every 20 s and the client treats 60 s of silence as a dead link. The client reconnects with exponential backoff plus jitter and re-reads everything on every (re)connect, so nothing is lost while offline. Hidden tabs do not fetch; they catch up when visible again. A stream ends when the sign-in expires, so an idle tab still discovers an expired session. Open streams are closed on graceful shutdown.
+
+**Caching.** `GET /api/shops` (identical for every visitor, ~10 queries to build) is built once and shared: in-memory cache with a 30 s TTL (`SHOP_LIST_CACHE_TTL_MS`), explicit invalidation on every shop/service/barber/closure/review/suspension change, one shared in-flight build, and a strong `ETag` so unchanged lists answer `304`. Everything else under `/api` is sent with `Cache-Control: no-store`, because it is per-user data.
+
+Scaling note: the hub lives in the API process. For several instances, publish through Redis pub/sub (or Postgres `LISTEN/NOTIFY`) instead of calling the hub directly. Only `services/realtimeHub.js` would change.
  
 ---
  
@@ -311,6 +335,7 @@ All routes live under `/api` (78 endpoints). Health check: `GET /api/health`.
 | `/api/complaints` | Create, route and update complaints |
 | `/api/profile` | Profile and recent activity |
 | `/api/notifications` | In-app notifications |
+| `/api/events` | Real-time channel: `POST /ticket` (Bearer) then `GET /stream?ticket=` (Server-Sent Events) |
 | `/api/uploads` | Validated image uploads |
 | `/api/admin` | Overview, shops, payments, refunds, reviews, customers, audit logs, messages |
  
@@ -423,7 +448,7 @@ $env:JWT_SECRET="any-test-secret"; npm test   # PowerShell
 | Decision | Reason | Trade-off |
 |---|---|---|
 | **UPI QR with manual shop verification** instead of a payment gateway | No fees, no merchant onboarding, works for small shops today | Not automatic; shop must confirm each payment |
-| **Polling (8 to 10 s)** instead of WebSockets | Simple, proxy-friendly, easy to scale statelessly | Slight delay; more requests |
+| **Server-Sent Events** instead of polling or WebSockets | One-way push is all the queue needs; plain HTTP, proxy-friendly, built-in browser reconnect; near-instant updates and far fewer requests than polling | Open connections per user; the in-memory hub assumes one API instance (use Redis pub/sub to scale out) |
 | **DB outbox and interval workers** instead of Redis/BullMQ | Durable, transactional with the booking, one less service to run | Polling latency; not horizontally leader-elected |
 | **Row locks in MySQL** for capacity | Strong correctness for overbooking | Contention under extreme load on one barber |
 | **Accepted-only queue** | Queue reflects verified, paid demand | One extra step for the shop |
@@ -435,13 +460,14 @@ $env:JWT_SECRET="any-test-secret"; npm test   # PowerShell
  
 **Current limitations**
 - Payments are not verified automatically; the shop confirms them.
-- Queue views refresh by polling; there is no WebSocket connection.
+- Real-time events use an in-memory SSE hub, so they assume a single API instance (see section 9.1).
 - The access token is kept in `sessionStorage`.
 - Background workers run inside the API process (single-instance assumption).
 - `jobs/emergencyClosureQueue.js` is a legacy BullMQ file; the live path uses the DB outbox.
  
 **Roadmap**
-- [ ] Realtime updates via WebSocket / SSE
+- [x] Realtime updates via SSE (replaced client polling)
+- [ ] Redis pub/sub behind the SSE hub for multi-instance deployments
 - [ ] UPI gateway with webhook-based auto-verification
 - [ ] Refresh tokens with `httpOnly` cookies
 - [ ] Redis caching for auth state, shop listing and live queue (see [`CACHING_README.md`](CACHING_README.md)), plus Redis-backed rate limits
