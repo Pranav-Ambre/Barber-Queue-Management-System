@@ -19,10 +19,7 @@ import { reconcileQueueTurn } from "../services/queueTurnService.js";
 import { TOPICS, notifyShop } from "../services/realtimeEvents.js";
 import { jsonArray } from "../utils/json.js";
 import { money } from "../utils/money.js";
-import {
-  localDateKey,
-  minutesUntilAppointment,
-} from "../utils/time.js";
+import { localDateKey, minutesUntilAppointment } from "../utils/time.js";
 import { AppError } from "../utils/AppError.js";
 import { isValidPhone, normalizePhone } from "../utils/validators.js";
 
@@ -54,7 +51,8 @@ async function setQueueStatusWithCapacity(
       [booking.id],
     );
     const current = currentRows[0];
-    if (!current) throw AppError.notFound("Booking not found.", "BOOKING_NOT_FOUND");
+    if (!current)
+      throw AppError.notFound("Booking not found.", "BOOKING_NOT_FOUND");
     if (
       ACTIVE_QUEUE_STATUSES.has(nextStatus) &&
       !ACTIVE_QUEUE_STATUSES.has(current.queue_status || "")
@@ -587,7 +585,9 @@ export async function resolveServiceEdit(req, res) {
           bookingId: edit.booking_id,
           paymentStatus: edit.payment_status,
           refundStatus: edit.refund_status,
-          note: String(req.body?.note || "").trim().slice(0, 255),
+          note: String(req.body?.note || "")
+            .trim()
+            .slice(0, 255),
         },
       });
       await connection.query(
@@ -684,14 +684,19 @@ export async function resolveServiceEdit(req, res) {
     await writeAuditLog(connection, {
       actorId: req.user.sub,
       actorRole: req.user.role,
-      action: action === "confirm_refund" ? "service_edit_refund_confirmed" : "service_edit_payment_verified",
+      action:
+        action === "confirm_refund"
+          ? "service_edit_refund_confirmed"
+          : "service_edit_payment_verified",
       entityType: "booking_service_edit",
       entityId: edit.id,
       metadata: {
         bookingId: edit.booking_id,
         previousStatus: edit.status,
-        paymentStatus: action === "confirm_payment" ? "verified" : edit.payment_status,
-        refundStatus: action === "confirm_refund" ? "shop_confirmed" : edit.refund_status,
+        paymentStatus:
+          action === "confirm_payment" ? "verified" : edit.payment_status,
+        refundStatus:
+          action === "confirm_refund" ? "shop_confirmed" : edit.refund_status,
         amountDelta: Number(edit.amount_delta),
       },
     });
@@ -1151,7 +1156,11 @@ export async function listQueue(req, res) {
     const scopeSql = queueScopes
       .map(() => "(b.shop_id=? AND b.barber_id=?)")
       .join(" OR ");
-    const scopeParams = queueScopes.flatMap((s) => [s.shopId, s.barberId]);
+    const scopeParams = queueScopes.flatMap((s) => [
+      s.shopId,
+      s.barberId,
+      s.date,
+    ]);
     const ownIds = ownRows.map((row) => row.id);
     const ownSql = ownIds.map(() => "?").join(",");
 
@@ -1187,7 +1196,9 @@ export async function listQueue(req, res) {
          ) ranked`,
         scopeParams,
       );
-      const posById = new Map(posRows.map((r) => [r.id, Number(r.queue_position)]));
+      const posById = new Map(
+        posRows.map((r) => [r.id, Number(r.queue_position)]),
+      );
       for (const row of rows) {
         row.queue_position = posById.get(row.id) ?? null;
       }
@@ -1231,13 +1242,40 @@ export async function listQueue(req, res) {
     );
     if (isCoOwner && !canViewAnalytics) {
       rows = rows.filter((row) =>
-        ["Waiting", "Your Turn", "In Service", "Scheduled", "Prebooked"].includes(row.queue_status),
+        [
+          "Waiting",
+          "Your Turn",
+          "In Service",
+          "Scheduled",
+          "Prebooked",
+        ].includes(row.queue_status),
       );
     }
   }
 
   const hydrated = await hydrateBookings(rows);
-  res.json(isCustomer ? hydrated.map((b) => redactForCustomer(b, req.user.sub)) : hydrated);
+  if (isCustomer) {
+    await Promise.all(
+      queueScopes.map(({ shopId, barberId, date }) => {
+        const snapshot = hydrated
+          .filter(
+            (booking) =>
+              String(booking.shopId) === String(shopId) &&
+              String(booking.barberId) === String(barberId) &&
+              dateKey(booking.bookingDate) === date &&
+              ["Waiting", "Your Turn", "In Service", "Scheduled"].includes(
+                booking.queueStatus,
+              ),
+          )
+          .map((booking) => redactForCustomer(booking, "__cache_projection__"));
+        return cacheSet(queueSnapshotKey(shopId, barberId, date), snapshot, 4);
+      }),
+    );
+    return res.json(
+      hydrated.map((booking) => redactForCustomer(booking, req.user.sub)),
+    );
+  }
+  res.json(hydrated);
 }
 
 /**
@@ -1346,7 +1384,8 @@ export async function setQueueStatus(req, res) {
         const refundPhone = normalizePhone(req.body?.refundPhone);
         if (!isValidPhone(refundPhone))
           return res.status(400).json({
-            message: "Enter the 10-digit mobile number the refund should be sent to.",
+            message:
+              "Enter the 10-digit mobile number the refund should be sent to.",
           });
         await setQueueStatusWithCapacity(
           booking,
@@ -1534,7 +1573,10 @@ export async function setQueueStatus(req, res) {
             actorId: req.user.sub,
             actorRole: req.user.role,
             action: "queue_order_changed",
-            current: { status: "accepted", queue_status: currentRow.queue_status },
+            current: {
+              status: "accepted",
+              queue_status: currentRow.queue_status,
+            },
           });
           await connection.query(
             `UPDATE payment_bookings
