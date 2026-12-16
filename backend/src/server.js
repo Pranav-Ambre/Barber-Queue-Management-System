@@ -20,10 +20,7 @@ import eventRoutes from "./routes/eventRoutes.js";
 import { closeAllClients } from "./services/realtimeHub.js";
 import errorHandler from "./middleware/errorHandler.js";
 import { startMailWorker, stopMailWorker } from "./services/mailService.js";
-import {
-  startSuspensionWatcher,
-  stopSuspensionWatcher,
-} from "./services/suspensionService.js";
+import { startSuspensionWatcher, stopSuspensionWatcher } from "./services/suspensionService.js";
 import { flushLegacyClosureOutbox } from "./services/closureService.js";
 import {
   startScheduledQueueWorker,
@@ -105,15 +102,10 @@ export function setupGracefulShutdown(server) {
   const shutdown = async (signal) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    logger.info(
-      { signal },
-      "Shutdown signal received. Starting graceful shutdown...",
-    );
+    logger.info({ signal }, "Shutdown signal received. Starting graceful shutdown...");
 
     const forceExitTimer = setTimeout(() => {
-      logger.fatal(
-        "Graceful shutdown timeout exceeded (10s). Forcing process exit.",
-      );
+      logger.fatal("Graceful shutdown timeout exceeded (10s). Forcing process exit.");
       process.exit(1);
     }, 10000);
     forceExitTimer.unref?.();
@@ -143,10 +135,7 @@ export function setupGracefulShutdown(server) {
         clearTimeout(forceExitTimer);
         process.exit(0);
       } catch (shutdownErr) {
-        logger.error(
-          { err: shutdownErr },
-          "Error during graceful shutdown cleanup",
-        );
+        logger.error({ err: shutdownErr }, "Error during graceful shutdown cleanup");
         process.exit(1);
       }
     });
@@ -165,10 +154,7 @@ export async function startServer() {
       await applySchemaFile();
     } catch (error) {
       // Not fatal on its own: the connection check below reports a wrong password/host clearly.
-      logger.error(
-        { err: error },
-        "Could not apply database/schema.sql. Run it manually if features fail.",
-      );
+      logger.error({ err: error }, "Could not apply database/schema.sql. Run it manually if features fail.");
     }
 
     // 2. DB check
@@ -184,10 +170,7 @@ export async function startServer() {
     // 3. Worker start
     logger.info("Starting background queue workers...");
     await flushLegacyClosureOutbox(pool).catch((e) =>
-      logger.warn(
-        { err: e },
-        "Could not move old closure emails to the outbox",
-      ),
+      logger.warn({ err: e }, "Could not move old closure emails to the outbox"),
     );
     startMailWorker();
     startSuspensionWatcher(logger);
@@ -197,7 +180,9 @@ export async function startServer() {
     // 4. Listen
     const port = Number(process.env.PORT || 4000);
     const server = app.listen(port, () => {
-      logger.info(`Barber Queue API running on http://localhost:${port}`);
+      logger.info(
+        `Barber Queue API running on http://localhost:${port}`,
+      );
     });
 
     setupGracefulShutdown(server);

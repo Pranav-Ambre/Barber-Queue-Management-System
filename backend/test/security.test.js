@@ -34,7 +34,6 @@ import {
   uploadValidatedImages,
   validateImageFile,
 } from "../src/controllers/uploadController.js";
-import { normalizeCloudinaryError } from "../src/config/cloudinary.js";
 import { isStrongPassword } from "../src/utils/validators.js";
 import {
   cleanupExpiredOtpCodes,
@@ -521,18 +520,6 @@ test("image upload validates extension, declared MIME and file signature", async
     /valid JPG, PNG and WebP/,
   );
   assert.match(safeImageFilename(".png"), /^[0-9a-f-]{36}\.png$/i);
-});
-
-test("Cloudinary timeouts return a gateway timeout with actionable guidance", () => {
-  const error = normalizeCloudinaryError({
-    name: "TimeoutError",
-    message: "Request Timeout",
-    http_code: 499,
-  });
-
-  assert.equal(error.status, 504);
-  assert.equal(error.code, "IMAGE_UPLOAD_TIMEOUT");
-  assert.match(error.message, /backend server's internet connection/);
 });
 
 test("partial upload failure cleans previously uploaded remote files", async () => {

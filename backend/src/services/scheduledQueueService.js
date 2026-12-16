@@ -1,6 +1,9 @@
 import { pool } from "../config/db.js";
 import { recordBookingTransition } from "./bookingStateMachine.js";
-import { scheduledQueueDate, minutesUntilAppointment } from "../utils/time.js";
+import {
+  scheduledQueueDate,
+  minutesUntilAppointment,
+} from "../utils/time.js";
 import { hasQueueCapacity } from "./queueCapacityService.js";
 import { reconcileQueueTurn } from "./queueTurnService.js";
 import { TOPICS, notifyShop } from "./realtimeEvents.js";
@@ -122,11 +125,7 @@ async function processBarber(connection, barberId, bookingDate, now) {
     shopId: barber.shop_id,
     barberId,
   });
-  return {
-    inserted,
-    changed: inserted + (reconciled || 0),
-    shopId: barber.shop_id,
-  };
+  return { inserted, changed: inserted + (reconciled || 0), shopId: barber.shop_id };
 }
 
 export async function recalculateScheduledBookings({
