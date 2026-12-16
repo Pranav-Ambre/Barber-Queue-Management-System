@@ -19,7 +19,9 @@ export const httpLogger = pinoHttp({
   logger,
   autoLogging: {
     ignore: (req) =>
-      req.url === "/api/health" && process.env.NODE_ENV === "production",
+      (req.url === "/api/health" && process.env.NODE_ENV === "production") ||
+      // The SSE stream URL carries a one-time ticket and stays open for minutes: do not log it.
+      req.url.startsWith("/api/events/stream"),
   },
   customLogLevel: (_req, res, err) => {
     if (res.statusCode >= 500 || err) return "error";

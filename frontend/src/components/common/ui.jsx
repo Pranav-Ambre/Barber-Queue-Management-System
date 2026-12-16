@@ -1,6 +1,5 @@
 import { useEffect, useId } from "react";
 import { Star, X } from "lucide-react";
-
 export const Rating = ({ v }) => (
   <span className="inline-flex items-center gap-1 text-sm">
     <Star size={14} className="text-brass fill-brass" />
@@ -125,54 +124,3 @@ export const StatusBadge = ({ s }) => {
   };
   return <Badge tone={m[s] || "info"}>{s}</Badge>;
 };
-
-export function Pagination({
-  page,
-  pageCount,
-  pageSize,
-  totalItems,
-  startIndex,
-  onPageChange,
-  onPageSizeChange,
-}) {
-  if (!totalItems) return null;
-
-  return (
-    <div className="list-pagination">
-      <label className="list-pagination-size">
-        <span>Rows per page</span>
-        <select
-          value={pageSize}
-          onChange={(event) => onPageSizeChange(Number(event.target.value))}
-          aria-label="Rows per page"
-        >
-          <option value={5}>5</option>
-          <option value={10}>10</option>
-        </select>
-      </label>
-      <span className="list-pagination-count">
-        Showing {startIndex + 1}–{Math.min(startIndex + pageSize, totalItems)} of{" "}
-        {totalItems}
-      </span>
-      <div className="list-pagination-actions">
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          disabled={page === 1}
-          aria-label="Previous page"
-        >
-          Previous
-        </button>
-        <span>Page {page} of {pageCount}</span>
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.min(pageCount, page + 1))}
-          disabled={page >= pageCount}
-          aria-label="Next page"
-        >
-          Next
-        </button>
-      </div>
-    </div>
-  );
-}

@@ -6,15 +6,13 @@ import { draftComplaintEmail } from "../services/groqService.js";
 import { kickMailWorker, queueMailBatch } from "../services/mailService.js";
 import { adminMessageTemplate } from "../services/mailTemplates.js";
 import { suspendShop, unsuspendShop } from "../services/suspensionService.js";
-import { cacheGet, cacheSet } from "../services/redisCache.js";
+import { TOPICS, notifyUsers } from "../services/realtimeEvents.js";
 
 const iso = (v) => (v ? new Date(v).toISOString() : null);
 
 /* ----------------------------- read-only lists ----------------------------- */
 
 export async function overview(_req, res) {
-  const cached = await cacheGet("admin:overview");
-  if (cached) return res.json(cached);
   const [[row]] = await pool.query(
     `SELECT
        (SELECT COUNT(*) FROM shops) AS shops,
@@ -26,9 +24,7 @@ export async function overview(_req, res) {
        (SELECT COUNT(*) FROM complaints WHERE status IN ('open','investigating')) AS openComplaints,
        (SELECT COALESCE(SUM(amount),0) FROM payment_bookings WHERE status='accepted' AND (refund_status IS NULL OR refund_status<>'completed')) AS revenue`,
   );
-  const data = { ...row, revenue: Number(row.revenue) };
-  await cacheSet("admin:overview", data, 45);
-  res.json(data);
+  res.json({ ...row, revenue: Number(row.revenue) });
 }
 
 export async function listPayments(_req, res) {
@@ -141,6 +137,8 @@ export async function sendMessage(req, res) {
     connection.release();
   }
   if (sendEmail) kickMailWorker();
+  // Real-time (SSE): the in-app message shows up in the recipients' notification lists at once.
+  if (inApp) notifyUsers(recipients.map((r) => r.id), [TOPICS.NOTIFICATIONS]);
   res.status(201).json({ ok: true, recipients: recipients.length });
 }
 
@@ -202,6 +200,7 @@ export async function sendOwnerEmail(req, res) {
     connection.release();
   }
   kickMailWorker();
+  notifyUsers([c.owner_id], [TOPICS.NOTIFICATIONS]);
   res.json({ ok: true });
 }
 

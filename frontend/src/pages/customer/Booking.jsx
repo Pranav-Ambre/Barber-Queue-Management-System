@@ -4,7 +4,7 @@ import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
 import { Badge, Rating } from "../../components/common/ui";
 import SearchableServiceSelector from "../../components/common/SearchableServiceSelector";
-import { activeOf, queueStatsFor } from "../../utils/ownerEta";
+import { activeOf, etaFor } from "../../utils/ownerEta";
 import {
   isShopOpenNow,
   getTemporaryClosure,
@@ -204,14 +204,16 @@ export default function Booking() {
             ))),
   );
   const solo = shopBarbers.length === 1 && !activeBogoOffer;
-  const selectedBarberId = solo ? shopBarbers[0]?.id : bid;
   const barber = shopBarbers.find(
-    (b) => String(b.id) === String(selectedBarberId),
+    (b) => b.id === (solo ? shopBarbers[0]?.id : bid),
   );
-  const barberStats = barber
-    ? queueStatsFor(shop?.servicesList || [], shop, barber)
-    : { count: 0, wait: 0 };
-  const wait = barberStats.wait;
+  const wait = barber
+    ? etaFor(
+        shop?.servicesList || [],
+        shop?.queues?.[barber.id] || [],
+        activeOf(shop?.queues?.[barber.id] || []).length,
+      )
+    : 0;
 
   const beneficiaryBody = () =>
     forWhom === "self"
@@ -416,7 +418,7 @@ export default function Booking() {
       !availabilityLoading &&
       !availabilityError,
     !!barber && barber.status === "Available",
-    friendValid && !!barber,
+    friendValid,
     agree,
   ][step];
 
@@ -604,9 +606,7 @@ export default function Booking() {
                     : `₹${Number(offer.discountValue).toFixed(2)} off`}{" "}
                 available {formatOfferTime(offer.happyHourStartTime)}–
                 {formatOfferTime(offer.happyHourEndTime)}
-                {dayNames.length
-                  ? ` on ${dayNames.join(", ")}`
-                  : " every day"}{" "}
+                {dayNames.length ? ` on ${dayNames.join(", ")}` : " every day"}{" "}
                 (shop local time; end time excluded).
               </p>
             )}
@@ -631,9 +631,7 @@ export default function Booking() {
       <header className="customer-booking-heading">
         <p className="customer-booking-shop-name">{shop.name}</p>
         <h1>Join the queue</h1>
-        <p>
-          Choose your services, review the details and complete your booking.
-        </p>
+        <p>Choose your services, review the details and complete your booking.</p>
       </header>
 
       <ol className="customer-booking-stepper" aria-label="Booking steps">
@@ -656,9 +654,7 @@ export default function Booking() {
           <div className="customer-booking-step-heading">
             <span>STEP 1 OF 5</span>
             <h2>Choose your services</h2>
-            <p>
-              Select the services you’d like and set a date and optional time.
-            </p>
+            <p>Select the services you’d like and set a date and optional time.</p>
           </div>
           <div className="customer-booking-appointment-grid">
             <label className="customer-booking-field customer-booking-date-field">
@@ -744,10 +740,7 @@ export default function Booking() {
               <div className="customer-booking-selected-heading">
                 <div>
                   <p className="label">Selected services</p>
-                  <p>
-                    {selected.length} service{selected.length === 1 ? "" : "s"}{" "}
-                    in this booking
-                  </p>
+                  <p>{selected.length} service{selected.length === 1 ? "" : "s"} in this booking</p>
                 </div>
                 <Scissors size={18} aria-hidden="true" />
               </div>
@@ -756,14 +749,9 @@ export default function Booking() {
                   <div key={s.id} className="customer-booking-selected-row">
                     <div className="customer-booking-selected-info">
                       <b>{s.name}</b>
-                      <span>
-                        ₹{s.price} · {s.duration} min each
-                      </span>
+                      <span>₹{s.price} · {s.duration} min each</span>
                     </div>
-                    <div
-                      className="customer-booking-quantity"
-                      aria-label={`${s.name} quantity`}
-                    >
+                    <div className="customer-booking-quantity" aria-label={`${s.name} quantity`}>
                       <button
                         type="button"
                         aria-label={`Decrease ${s.name} quantity`}
@@ -807,14 +795,10 @@ export default function Booking() {
               </div>
               <div className="customer-booking-selected-total">
                 <div>
-                  <span>
-                    <Wallet size={15} /> Booking total
-                  </span>
+                  <span><Wallet size={15} /> Booking total</span>
                   <strong>₹{total}</strong>
                 </div>
-                <span>
-                  <Clock3 size={14} /> About {duration} minutes
-                </span>
+                <span><Clock3 size={14} /> About {duration} minutes</span>
               </div>
             </section>
           )}
@@ -837,46 +821,38 @@ export default function Booking() {
           ) : (
             <div className="customer-booking-barber-list">
               {shopBarbers.map((b) => {
-                const off = b.status !== "Available";
-                const { count: aheadCount, wait: bwait } = queueStatsFor(
-                  shop.servicesList,
-                  shop,
-                  b,
-                );
-                return (
-                  <button
-                    type="button"
-                    key={b.id}
-                    disabled={off}
-                    onClick={() => setBid(b.id)}
-                    aria-pressed={String(bid) === String(b.id)}
-                    className={`customer-booking-barber-card ${String(bid) === String(b.id) ? "is-selected" : ""} ${off ? "is-unavailable" : ""}`}
-                  >
-                    <img
-                      src={b.photo || "/img/barber-placeholder.svg"}
-                      alt=""
-                      className="customer-booking-barber-photo"
-                    />
-                    <div className="customer-booking-barber-details">
-                      <div>
-                        <b>{b.name}</b>
-                        {b.rating ? <Rating v={b.rating} /> : null}
-                      </div>
-                      <span>
-                        {off
-                          ? b.status
-                          : `${aheadCount} ahead · ~${bwait} min wait`}
-                      </span>
+              const off = b.status !== "Available";
+              const q = activeOf(shop.queues?.[b.id] || []);
+              const bwait = etaFor(
+                shop.servicesList,
+                shop.queues?.[b.id] || [],
+                q.length,
+              );
+              return (
+                <button
+                  type="button"
+                  key={b.id}
+                  disabled={off}
+                  onClick={() => setBid(b.id)}
+                  aria-pressed={bid === b.id}
+                  className={`customer-booking-barber-card ${bid === b.id ? "is-selected" : ""} ${off ? "is-unavailable" : ""}`}
+                >
+                  <img
+                    src={b.photo || "/img/barber-placeholder.svg"}
+                    alt=""
+                    className="customer-booking-barber-photo"
+                  />
+                  <div className="customer-booking-barber-details">
+                    <div>
+                      <b>{b.name}</b>
+                      {b.rating ? <Rating v={b.rating} /> : null}
                     </div>
-                    <Badge tone={off ? "warn" : "ok"}>{b.status}</Badge>
-                    {String(bid) === String(b.id) && (
-                      <Check
-                        size={18}
-                        className="customer-booking-barber-check"
-                      />
-                    )}
-                  </button>
-                );
+                    <span>{off ? b.status : `${q.length} ahead · ~${bwait} min wait`}</span>
+                  </div>
+                  <Badge tone={off ? "warn" : "ok"}>{b.status}</Badge>
+                  {bid === b.id && <Check size={18} className="customer-booking-barber-check" />}
+                </button>
+              );
               })}
             </div>
           )}
@@ -888,36 +864,12 @@ export default function Booking() {
         </section>
       )}
 
-      {step === 2 && !barber && (
-        <section
-          className="customer-booking-step customer-booking-review-step"
-          role="alert"
-        >
-          <div className="customer-booking-step-heading">
-            <span>STEP 3 OF 5</span>
-            <h2>Choose an available barber</h2>
-            <p>
-              The selected barber is no longer eligible for these services or
-              offers. Please choose an available barber to continue.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setStep(1)}
-          >
-            Choose barber
-          </button>
-        </section>
-      )}
       {step === 2 && barber && (
         <section className="customer-booking-step customer-booking-review-step">
           <div className="customer-booking-step-heading">
             <span>STEP 3 OF 5</span>
             <h2>Review your booking</h2>
-            <p>
-              Check the booking details and tell us who the appointment is for.
-            </p>
+            <p>Check the booking details and tell us who the appointment is for.</p>
           </div>
           {activeSelfBooking && forWhom === "self" && (
             <div className="customer-booking-active-warning">
@@ -926,38 +878,39 @@ export default function Booking() {
               {activeSelfBooking.entry.token}).
             </div>
           )}
-          <Row
-            k="Services"
-            v={selected.map((s) => `${s.name} · ${s.duration} min`).join(", ")}
-          />
-          {activeBogoOffer?.rewardSelectionEnabled &&
-            selectedRewardCount > 0 && (
-              <Row
-                k="Free rewards"
-                v={Object.entries(selectedRewards)
-                  .map(
-                    ([serviceId, quantity]) =>
-                      `${shop.servicesList.find((service) => String(service.id) === serviceId)?.name || "Service"} × ${quantity} · FREE`,
-                  )
-                  .join(", ")}
-              />
+          <div className="customer-booking-review-card">
+            <Row
+              k="Services"
+              v={selected.map((s) => `${s.name} × ${serviceQuantities[s.id] || 1} · ${s.duration} min`).join(", ")}
+            />
+            {activeBogoOffer?.rewardSelectionEnabled &&
+              selectedRewardCount > 0 && (
+                <Row
+                  k="Free rewards"
+                  v={Object.entries(selectedRewards)
+                    .map(
+                      ([serviceId, quantity]) =>
+                        `${shop.servicesList.find((service) => String(service.id) === serviceId)?.name || "Service"} × ${quantity} · FREE`,
+                    )
+                    .join(", ")}
+                />
+              )}
+            <Row k="Barber" v={barber.name} />
+            <Row k="Booking date" v={formatDateDisplay(bookingDate, true)} />
+            {scheduledTime && bookingDate === bookingToday() && (
+              <Row k="Appointment time" v={fmt12(scheduledTime)} />
             )}
-          <Row k="Barber" v={barber.name} />
-          <Row k="Booking date" v={formatDateDisplay(bookingDate, true)} />
-          <Row
-            k="Customers ahead"
-            v={activeOf(shop.queues?.[barber.id] || []).length}
-          />
-          <Row k="Estimated wait" v={`${wait} min`} />
-          <Row k="Total" v={`₹${total}`} />
+            <Row
+              k="Customers ahead"
+              v={activeOf(shop.queues?.[barber.id] || []).length}
+            />
+            <Row k="Estimated wait" v={`${wait} min`} />
+            <Row k="Total" v={`₹${total}`} className="is-total" />
+          </div>
 
           <div className="customer-booking-beneficiary">
             <p className="label">Booking for</p>
-            <div
-              className="customer-booking-beneficiary-options"
-              role="group"
-              aria-label="Who is this booking for?"
-            >
+            <div className="customer-booking-beneficiary-options" role="group" aria-label="Who is this booking for?">
               <button
                 type="button"
                 className={forWhom === "self" ? "is-selected" : ""}
@@ -980,9 +933,7 @@ export default function Booking() {
             {forWhom === "friend" && (
               <div className="customer-booking-beneficiary-fields">
                 <label className="customer-booking-field">
-                  <span>
-                    Name <b>*</b>
-                  </span>
+                  <span>Name <b>*</b></span>
                   <input
                     className={`input ${
                       friend.name && !isValidName(friend.name)
@@ -996,15 +947,11 @@ export default function Booking() {
                     }
                   />
                   {friend.name && !isValidName(friend.name) && (
-                    <small role="alert">
-                      Enter a valid name (2–60 alphabetic characters).
-                    </small>
+                    <small role="alert">Enter a valid name (2–60 alphabetic characters).</small>
                   )}
                 </label>
                 <label className="customer-booking-field">
-                  <span>
-                    Mobile number <b>*</b>
-                  </span>
+                  <span>Mobile number <b>*</b></span>
                   <input
                     className={`input ${
                       friend.mobile && !isValidPhone(friend.mobile)
@@ -1023,15 +970,11 @@ export default function Booking() {
                     }
                   />
                   {friend.mobile && !isValidPhone(friend.mobile) && (
-                    <small role="alert">
-                      Enter a valid 10-digit Indian mobile number.
-                    </small>
+                    <small role="alert">Enter a valid 10-digit Indian mobile number.</small>
                   )}
                 </label>
                 <label className="customer-booking-field customer-booking-email-field">
-                  <span>
-                    Email <em>(optional)</em>
-                  </span>
+                  <span>Email <em>(optional)</em></span>
                   <input
                     className={`input ${
                       friend.email && !isValidEmail(friend.email)
@@ -1059,9 +1002,7 @@ export default function Booking() {
         <section className="customer-booking-step customer-booking-policy-step">
           <div className="customer-booking-step-heading">
             <span>STEP 4 OF 5</span>
-            <h2>
-              <ShieldCheck size={21} /> Shop policies
-            </h2>
+            <h2><ShieldCheck size={21} /> Shop policies</h2>
             <p>Please review these terms before continuing to payment.</p>
           </div>
           <div className="customer-booking-policy-list">
@@ -1088,239 +1029,234 @@ export default function Booking() {
           <div className="customer-booking-step-heading">
             <span>STEP 5 OF 5</span>
             <h2>Complete your payment</h2>
-            <p>
-              Pay the exact amount shown using the shop&apos;s original UPI QR.
-            </p>
+            <p>Pay the exact amount shown using the shop&apos;s original UPI QR.</p>
           </div>
           <div className="customer-booking-payment-card">
-            <div className="customer-booking-promo-card">
-              <label className="customer-booking-field">
-                <span className="label">Promo code (optional)</span>
-                <input
-                  className="input uppercase"
-                  maxLength={32}
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                  placeholder="Enter offer code"
-                />
-              </label>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  className="customer-booking-apply-code"
-                  disabled={quoteBusy}
-                  onClick={() => {
-                    const code = promoCode.trim().toUpperCase();
-                    setAppliedPromoCode(code);
-                    setSelectedBogoOfferId("");
-                    setRewardServiceQuantities({});
-                    setQuote(null);
-                    if (code === appliedPromoCode) loadQuote(code);
-                  }}
-                >
-                  Apply code
-                </button>
-                <p className="text-xs text-soft">
-                  Eligible offers without a promo code are checked
-                  automatically.
-                </p>
-              </div>
-              {activeBogoOffer?.rewardSelectionEnabled &&
-                appliedPromoCode &&
-                selectedRewardCount === 0 && (
-                  <p className="text-sm text-amber-800" role="status">
-                    Go back to the Barber step to choose free rewards for this
-                    BOGO code, then continue to payment.
-                  </p>
-                )}
-              {quote?.scheme && (
-                <p className="text-sm text-olive" role="status">
-                  {quote.scheme.offerType === "bogo"
-                    ? `${quote.scheme.title}: Buy ${quote.scheme.requiredServices.map((item) => `${item.quantity} × ${item.name}`).join(" + ")} · Free rewards: ${(quote.scheme.rewardServices || []).map((item) => `${item.quantity} × ${item.name}`).join(", ")}.`
-                    : `${quote.scheme.title} is confirmed for this booking.`}
+          <div className="customer-booking-promo-card">
+            <label className="customer-booking-field">
+              <span className="label">Promo code (optional)</span>
+              <input
+                className="input uppercase"
+                maxLength={32}
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                placeholder="Enter offer code"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="customer-booking-apply-code"
+                disabled={quoteBusy}
+                onClick={() => {
+                  const code = promoCode.trim().toUpperCase();
+                  setAppliedPromoCode(code);
+                  setSelectedBogoOfferId("");
+                  setRewardServiceQuantities({});
+                  setQuote(null);
+                  if (code === appliedPromoCode) loadQuote(code);
+                }}
+              >
+                Apply code
+              </button>
+              <p className="text-xs text-soft">
+                Eligible offers without a promo code are checked automatically.
+              </p>
+            </div>
+            {activeBogoOffer?.rewardSelectionEnabled &&
+              appliedPromoCode &&
+              selectedRewardCount === 0 && (
+                <p className="text-sm text-amber-800" role="status">
+                  Go back to the Barber step to choose free rewards for this
+                  BOGO code, then continue to payment.
                 </p>
               )}
-              {(quote?.offerMessages || []).map((message, index) => (
-                <p
-                  key={`offer-message-${index}`}
-                  className="text-sm text-amber-800"
-                  role="status"
-                >
-                  {message}
-                </p>
-              ))}
-            </div>
-            {quoteBusy ? (
-              <div className="py-12 text-center text-soft">
-                <span className="pay-spinner pay-spinner-lg inline-block" />
-                <p className="mt-4">Checking payment amount...</p>
-              </div>
-            ) : !shop.upiQrUrl ? (
-              <div className="customer-booking-payment-unavailable">
-                <p className="font-serif text-3xl">
-                  This shop can't take bookings yet.
-                </p>
-                <p className="text-sm text-soft mt-2">
-                  The shop owner must upload the original UPI QR image.
-                </p>
-              </div>
-            ) : quote ? (
-              <div className="customer-booking-payment-content">
-                <div
-                  className="customer-booking-payment-summary"
-                  aria-label="Read-only booking summary"
-                >
-                  <p className="label">Booking summary</p>
-                  {selected.map((service) => {
-                    const quantity = Number(serviceQuantities[service.id] || 1);
-                    return (
-                      <div
-                        key={service.id}
-                        className="flex justify-between gap-3"
-                      >
-                        <span>
-                          {service.name} × {quantity}
-                        </span>
-                        <span>
-                          ₹{(Number(service.price) * quantity).toFixed(2)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {Object.entries(quote.freeServiceQuantities || {}).map(
-                    ([serviceId, quantity]) => {
-                      const service = shop.servicesList.find(
-                        (item) => String(item.id) === serviceId,
-                      );
-                      return (
-                        service && (
-                          <div
-                            key={`free-${serviceId}`}
-                            className="flex justify-between gap-3 text-olive"
-                          >
-                            <span>
-                              {service.name} × {quantity} · FREE
-                            </span>
-                            <span>₹0.00</span>
-                          </div>
-                        )
-                      );
-                    },
-                  )}
-                </div>
-                {Number(quote.discountAmount) > 0 && (
-                  <div className="customer-booking-discount-summary">
-                    <div className="flex justify-between">
-                      <span>Original price</span>
-                      <span>₹{Number(quote.originalAmount).toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>{quote.scheme?.title || "Offer discount"}</span>
-                      <span>−₹{Number(quote.discountAmount).toFixed(2)}</span>
-                    </div>
-                    {Number(quote.amount) >
-                      Number(quote.originalAmount) -
-                        Number(quote.discountAmount) && (
-                      <div className="flex justify-between">
-                        <span>UPI payment reference adjustment</span>
-                        <span>
-                          +₹
-                          {(
-                            Number(quote.amount) -
-                            Number(quote.originalAmount) +
-                            Number(quote.discountAmount)
-                          ).toFixed(2)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between border-t border-olive/20 pt-2 font-medium">
-                      <span>Final payable amount</span>
-                      <span>₹{Number(quote.amount).toFixed(2)}</span>
-                    </div>
-                  </div>
-                )}
-                <div className="customer-booking-payable">
-                  <p className="label">UPI payment</p>
-                  <h2>
-                    <Wallet size={19} />
-                    <span>Send ₹{Number(quote.amount).toFixed(2)}</span>
-                  </h2>
-                  <p>Scan this QR and pay the exact amount.</p>
-                </div>
-
-                <div className="customer-booking-qr-frame">
-                  <img
-                    src={quote.qrUrl}
-                    alt={`${shop.name} UPI QR`}
-                    className="customer-booking-qr-image"
-                  />
-                </div>
-
-                <label className="customer-booking-field">
-                  <span className="label">
-                    Who is paying? (your name or a friend's)
-                  </span>
-                  <input
-                    className="input"
-                    placeholder={customer?.name || "Name"}
-                    value={payerName}
-                    onChange={(e) => setPayerName(e.target.value.slice(0, 120))}
-                  />
-                </label>
-
-                <p className="customer-booking-payment-reminder">
-                  Press the button only after you have completed the payment.
-                </p>
-
-                <button
-                  type="button"
-                  className="btn customer-booking-submit"
-                  disabled={
-                    submitBusy ||
-                    promoCode.trim().toUpperCase() !== appliedPromoCode ||
-                    (forWhom === "self" && !!activeSelfBooking)
-                  }
-                  onClick={submitPayment}
-                >
-                  {submitBusy ? (
-                    <>
-                      <span className="pay-spinner" />
-                      Submitting...
-                    </>
-                  ) : promoCode.trim().toUpperCase() !== appliedPromoCode ? (
-                    "Apply the code to continue"
-                  ) : (
-                    "I have paid"
-                  )}
-                </button>
-
-                {paymentError && (
-                  <p className="text-rose text-sm" role="alert">
-                    {paymentError}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="customer-booking-payment-error-state">
-                <p className="text-soft">
-                  {paymentError || "Payment could not be prepared."}
-                </p>
-                <button type="button" className="btn mt-4" onClick={loadQuote}>
-                  Try again
-                </button>
-              </div>
+            {quote?.scheme && (
+              <p className="text-sm text-olive" role="status">
+                {quote.scheme.offerType === "bogo"
+                  ? `${quote.scheme.title}: Buy ${quote.scheme.requiredServices.map((item) => `${item.quantity} × ${item.name}`).join(" + ")} · Free rewards: ${(quote.scheme.rewardServices || []).map((item) => `${item.quantity} × ${item.name}`).join(", ")}.`
+                  : `${quote.scheme.title} is confirmed for this booking.`}
+              </p>
             )}
+            {(quote?.offerMessages || []).map((message, index) => (
+              <p
+                key={`offer-message-${index}`}
+                className="text-sm text-amber-800"
+                role="status"
+              >
+                {message}
+              </p>
+            ))}
+          </div>
+          {quoteBusy ? (
+            <div className="py-12 text-center text-soft">
+              <span className="pay-spinner pay-spinner-lg inline-block" />
+              <p className="mt-4">Checking payment amount...</p>
+            </div>
+          ) : !shop.upiQrUrl ? (
+            <div className="customer-booking-payment-unavailable">
+              <p className="font-serif text-3xl">
+                This shop can't take bookings yet.
+              </p>
+              <p className="text-sm text-soft mt-2">
+                The shop owner must upload the original UPI QR image.
+              </p>
+            </div>
+          ) : quote ? (
+            <div className="customer-booking-payment-content">
+              <div
+                className="customer-booking-payment-summary"
+                aria-label="Read-only booking summary"
+              >
+                <p className="label">Booking summary</p>
+                {selected.map((service) => {
+                  const quantity = Number(serviceQuantities[service.id] || 1);
+                  return (
+                    <div
+                      key={service.id}
+                      className="flex justify-between gap-3"
+                    >
+                      <span>
+                        {service.name} × {quantity}
+                      </span>
+                      <span>
+                        ₹{(Number(service.price) * quantity).toFixed(2)}
+                      </span>
+                    </div>
+                  );
+                })}
+                {Object.entries(quote.freeServiceQuantities || {}).map(
+                  ([serviceId, quantity]) => {
+                    const service = shop.servicesList.find(
+                      (item) => String(item.id) === serviceId,
+                    );
+                    return (
+                      service && (
+                        <div
+                          key={`free-${serviceId}`}
+                          className="flex justify-between gap-3 text-olive"
+                        >
+                          <span>
+                            {service.name} × {quantity} · FREE
+                          </span>
+                          <span>₹0.00</span>
+                        </div>
+                      )
+                    );
+                  },
+                )}
+              </div>
+              {Number(quote.discountAmount) > 0 && (
+                <div className="customer-booking-discount-summary">
+                  <div className="flex justify-between">
+                    <span>Original price</span>
+                    <span>₹{Number(quote.originalAmount).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{quote.scheme?.title || "Offer discount"}</span>
+                    <span>−₹{Number(quote.discountAmount).toFixed(2)}</span>
+                  </div>
+                  {Number(quote.amount) >
+                    Number(quote.originalAmount) -
+                      Number(quote.discountAmount) && (
+                    <div className="flex justify-between">
+                      <span>UPI payment reference adjustment</span>
+                      <span>
+                        +₹
+                        {(
+                          Number(quote.amount) -
+                          Number(quote.originalAmount) +
+                          Number(quote.discountAmount)
+                        ).toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between border-t border-olive/20 pt-2 font-medium">
+                    <span>Final payable amount</span>
+                    <span>₹{Number(quote.amount).toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
+              <div className="customer-booking-payable">
+                <p className="label">UPI payment</p>
+                <h2>
+                  <Wallet size={19} />
+                  <span>Send ₹{Number(quote.amount).toFixed(2)}</span>
+                </h2>
+                <p>
+                  Scan this QR and pay the exact amount.
+                </p>
+              </div>
+
+              <div className="customer-booking-qr-frame">
+                <img
+                  src={quote.qrUrl}
+                  alt={`${shop.name} UPI QR`}
+                  className="customer-booking-qr-image"
+                />
+              </div>
+
+              <label className="customer-booking-field">
+                <span className="label">
+                  Who is paying? (your name or a friend's)
+                </span>
+                <input
+                  className="input"
+                  placeholder={customer?.name || "Name"}
+                  value={payerName}
+                  onChange={(e) => setPayerName(e.target.value.slice(0, 120))}
+                />
+              </label>
+
+              <p className="customer-booking-payment-reminder">
+                Press the button only after you have completed the payment.
+              </p>
+
+              <button
+                type="button"
+                className="btn customer-booking-submit"
+                disabled={
+                  submitBusy ||
+                  promoCode.trim().toUpperCase() !== appliedPromoCode ||
+                  (forWhom === "self" && !!activeSelfBooking)
+                }
+                onClick={submitPayment}
+              >
+                {submitBusy ? (
+                  <>
+                    <span className="pay-spinner" />
+                    Submitting...
+                  </>
+                ) : promoCode.trim().toUpperCase() !== appliedPromoCode ? (
+                  "Apply the code to continue"
+                ) : (
+                  "I have paid"
+                )}
+              </button>
+
+              {paymentError && (
+                <p className="text-rose text-sm" role="alert">
+                  {paymentError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="customer-booking-payment-error-state">
+              <p className="text-soft">
+                {paymentError || "Payment could not be prepared."}
+              </p>
+              <button type="button" className="btn mt-4" onClick={loadQuote}>
+                Try again
+              </button>
+            </div>
+          )}
           </div>
         </section>
       )}
 
       <div className="customer-booking-navigation">
         {step > 0 ? (
-          <button
-            type="button"
-            className="customer-booking-back"
-            onClick={back}
-          >
+          <button type="button" className="customer-booking-back" onClick={back}>
             Back
           </button>
         ) : (
@@ -1385,13 +1321,17 @@ function SmartTimeSlotPicker({
 
   // Total active queue across ALL barbers at this shop
   const totalActiveQueue = useMemo(() => {
-    if (!shop) return 0;
-    const services = shop.servicesList || [];
-    return (shop.barbersList || []).reduce(
-      (sum, b) => sum + queueStatsFor(services, shop, b).count,
+    if (!shopQueues) return 0;
+    const ACTIVE = ["Waiting", "Your Turn", "In Service"];
+    return Object.values(shopQueues).reduce(
+      (sum, entries) =>
+        sum +
+        (Array.isArray(entries)
+          ? entries.filter((e) => ACTIVE.includes(e.status)).length
+          : 0),
       0,
     );
-  }, [shop]);
+  }, [shopQueues]);
   const queueIsEmpty = totalActiveQueue === 0;
 
   // ── Queue-clear time suggestion ──────────────────────────────────────────
@@ -1399,12 +1339,16 @@ function SmartTimeSlotPicker({
   // If that estimated free-slot falls within an open shift on the booking date,
   // offer it as a "Today ~X PM · Queue clears" one-click button.
   const queueClearSuggestion = useMemo(() => {
-    if (!shop || !bookingDate) return null;
+    if (!shop || !shopQueues || !bookingDate) return null;
     const services = shop.servicesList || [];
 
     // Compute per-barber total ETA in minutes
-    const etaList = (shop.barbersList || [])
-      .map((b) => queueStatsFor(services, shop, b).wait)
+    const etaList = Object.values(shopQueues)
+      .map((entries) => {
+        const active = activeOf(entries || []);
+        if (!active.length) return 0;
+        return etaFor(services, entries, active.length);
+      })
       .filter((eta) => eta > 0);
 
     // No one in queue – nothing to compute
@@ -1480,8 +1424,7 @@ function SmartTimeSlotPicker({
       <label className="block">
         <span className="label">Appointment time (optional)</span>
         <div className="flex gap-2 items-center mt-2">
-          <input
-            name="scheduledTime"
+          <input name="scheduledTime"
             className={`input flex-1 ${
               isOutside || isDayClosed
                 ? "!border-rose"

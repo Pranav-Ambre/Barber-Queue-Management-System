@@ -29,7 +29,7 @@ export function createAccessToken(user, secret = process.env.JWT_SECRET) {
       ...(user.permissions ? { permissions: user.permissions } : {}),
     },
     secret,
-    { expiresIn: "60m" },
+    { expiresIn: "20m" },
   );
 }
 

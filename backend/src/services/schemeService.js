@@ -1,5 +1,15 @@
-import { calculateBogoReward, barberCanFulfillBogo, findBogoServiceOverlap, normalizeBogoRewardSelection } from "../utils/bogoOffer.js";
-import { hasActiveNewCustomerOfferReservation, hasSuccessfulCompletedBooking, isOfferValueWithinCap, NEW_CUSTOMER_RESERVATION_MINUTES } from "../utils/offerEligibility.js";
+import {
+  calculateBogoReward,
+  barberCanFulfillBogo,
+  findBogoServiceOverlap,
+  normalizeBogoRewardSelection,
+} from "../utils/bogoOffer.js";
+import {
+  hasActiveNewCustomerOfferReservation,
+  hasSuccessfulCompletedBooking,
+  isOfferValueWithinCap,
+  NEW_CUSTOMER_RESERVATION_MINUTES,
+} from "../utils/offerEligibility.js";
 import { isWithinHappyHour } from "../utils/happyHour.js";
 import { calculateOfferDiscount } from "../utils/offerDiscount.js";
 import { jsonIds } from "../utils/json.js";
@@ -33,9 +43,19 @@ export async function evaluateScheme(
   const code = String(promoCode || "")
     .trim()
     .toUpperCase();
-  if (rewardServiceQuantities != null && (typeof rewardServiceQuantities !== "object" || Array.isArray(rewardServiceQuantities)))
-    throw Object.assign(new Error("Free reward selections must be provided as service quantities."), { status: 400 });
-  const hasRewardSelection = Object.keys(rewardServiceQuantities || {}).length > 0;
+  if (
+    rewardServiceQuantities != null &&
+    (typeof rewardServiceQuantities !== "object" ||
+      Array.isArray(rewardServiceQuantities))
+  )
+    throw Object.assign(
+      new Error(
+        "Free reward selections must be provided as service quantities.",
+      ),
+      { status: 400 },
+    );
+  const hasRewardSelection =
+    Object.keys(rewardServiceQuantities || {}).length > 0;
   const evaluationNow = new Date();
   let sql = `SELECT * FROM schemes WHERE shop_id=? AND status='active'
     AND starts_at<=UTC_TIMESTAMP() AND ends_at>=UTC_TIMESTAMP()`;
@@ -64,7 +84,12 @@ export async function evaluateScheme(
       { status: 409 },
     );
   if (bogoOfferId && !candidates.length)
-    throw Object.assign(new Error("This BOGO offer is no longer eligible. Refresh the booking and choose rewards again."), { status: 409 });
+    throw Object.assign(
+      new Error(
+        "This BOGO offer is no longer eligible. Refresh the booking and choose rewards again.",
+      ),
+      { status: 409 },
+    );
 
   const serviceById = new Map(
     services.map((service) => [String(service.id), service]),
@@ -88,37 +113,60 @@ export async function evaluateScheme(
            AND scheme_id IN (SELECT id FROM schemes WHERE new_customer_only=1) LIMIT 1`,
         [customerId],
       );
-      customerHasNewCustomerReservation = hasActiveNewCustomerOfferReservation(reservationRows);
+      customerHasNewCustomerReservation =
+        hasActiveNewCustomerOfferReservation(reservationRows);
     }
   }
-  const baseAmount = money(services.reduce((sum, service) => sum + Number(service.price) * serviceQuantities[String(service.id)], 0));
+  const baseAmount = money(
+    services.reduce(
+      (sum, service) =>
+        sum + Number(service.price) * serviceQuantities[String(service.id)],
+      0,
+    ),
+  );
   let bestAutomatic = null;
   let ineligibleBogoBarber = false;
   const offerMessages = [];
   for (const offer of candidates) {
-    if (bogoOfferId && offer.offer_type !== 'bogo') throw Object.assign(new Error('The selected offer is not a BOGO offer.'), { status: 400 });
-    if (offer.happy_hour_start_time != null || offer.happy_hour_end_time != null) {
+    if (bogoOfferId && offer.offer_type !== "bogo")
+      throw Object.assign(
+        new Error("The selected offer is not a BOGO offer."),
+        { status: 400 },
+      );
+    if (
+      offer.happy_hour_start_time != null ||
+      offer.happy_hour_end_time != null
+    ) {
       const happyHourDays = jsonIds(offer.happy_hour_days_json);
-      if (!isWithinHappyHour({
-        startTime: offer.happy_hour_start_time,
-        endTime: offer.happy_hour_end_time,
-        days: happyHourDays,
-        bookingDate,
-        scheduledTime,
-        now: evaluationNow,
-      })) {
-        const dayText = happyHourDays.length ? ` on ${happyHourDays.join(", ")}` : "";
+      if (
+        !isWithinHappyHour({
+          startTime: offer.happy_hour_start_time,
+          endTime: offer.happy_hour_end_time,
+          days: happyHourDays,
+          bookingDate,
+          scheduledTime,
+          now: evaluationNow,
+        })
+      ) {
+        const dayText = happyHourDays.length
+          ? ` on ${happyHourDays.join(", ")}`
+          : "";
         const message = `${offer.title} is available from ${String(offer.happy_hour_start_time || "").slice(0, 5)} to ${String(offer.happy_hour_end_time || "").slice(0, 5)}${dayText} in shop local time (end time excluded).`;
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error(message), { status: 400 });
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(new Error(message), { status: 400 });
         offerMessages.push(`${message} It was not applied to this booking.`);
         continue;
       }
     }
-    if (offer.new_customer_only && (customerHasCompletedBooking || customerHasNewCustomerReservation)) {
+    if (
+      offer.new_customer_only &&
+      (customerHasCompletedBooking || customerHasNewCustomerReservation)
+    ) {
       const message = customerHasCompletedBooking
         ? "This new-customer offer is only available before your first completed booking."
         : "A new-customer offer is already reserved by another pending booking.";
-      if (code || schemeId || bogoOfferId) throw Object.assign(new Error(message), { status: 403 });
+      if (code || schemeId || bogoOfferId)
+        throw Object.assign(new Error(message), { status: 403 });
       offerMessages.push(`${offer.title} was not applied: ${message}`);
       continue;
     }
@@ -131,7 +179,10 @@ export async function evaluateScheme(
           new Error("This offer does not apply to the selected services."),
           { status: 400 },
         );
-      if (offer.offer_type === "bogo") offerMessages.push(`${offer.title} was not applied: select the required purchased services shown in the offer details.`);
+      if (offer.offer_type === "bogo")
+        offerMessages.push(
+          `${offer.title} was not applied: select the required purchased services shown in the offer details.`,
+        );
       continue;
     }
     if (
@@ -140,20 +191,35 @@ export async function evaluateScheme(
     ) {
       if (offer.offer_type === "bogo") {
         const requiredIds = jsonIds(offer.service_ids_json);
-        const requiredQuantities = typeof offer.required_service_quantities_json === "string"
-          ? JSON.parse(offer.required_service_quantities_json || "{}")
-          : offer.required_service_quantities_json || {};
-        const qualifies = requiredIds.length > 0 && requiredIds.every((id) =>
-          serviceById.has(id) && Number(serviceQuantities[id] || 0) >= Number(requiredQuantities[id] || 0),
-        );
-        if (qualifies) throw Object.assign(new Error("This BOGO offer is not available with the selected barber. Choose an eligible barber or change the selected services."), { status: 400 });
+        const requiredQuantities =
+          typeof offer.required_service_quantities_json === "string"
+            ? JSON.parse(offer.required_service_quantities_json || "{}")
+            : offer.required_service_quantities_json || {};
+        const qualifies =
+          requiredIds.length > 0 &&
+          requiredIds.every(
+            (id) =>
+              serviceById.has(id) &&
+              Number(serviceQuantities[id] || 0) >=
+                Number(requiredQuantities[id] || 0),
+          );
+        if (qualifies)
+          throw Object.assign(
+            new Error(
+              "This BOGO offer is not available with the selected barber. Choose an eligible barber or change the selected services.",
+            ),
+            { status: 400 },
+          );
       }
       if (code || schemeId || bogoOfferId)
         throw Object.assign(
           new Error("This offer does not apply to the selected barber."),
           { status: 400 },
         );
-      if (offer.offer_type === "bogo") offerMessages.push(`${offer.title} was not applied: it is not available with the selected barber.`);
+      if (offer.offer_type === "bogo")
+        offerMessages.push(
+          `${offer.title} was not applied: it is not available with the selected barber.`,
+        );
       continue;
     }
     if (baseAmount < Number(offer.minimum_amount || 0)) {
@@ -164,7 +230,10 @@ export async function evaluateScheme(
           ),
           { status: 400 },
         );
-      if (offer.offer_type === "bogo") offerMessages.push(`${offer.title} was not applied: the booking does not meet its minimum amount of ₹${Number(offer.minimum_amount).toFixed(2)}.`);
+      if (offer.offer_type === "bogo")
+        offerMessages.push(
+          `${offer.title} was not applied: the booking does not meet its minimum amount of ₹${Number(offer.minimum_amount).toFixed(2)}.`,
+        );
       continue;
     }
     const [useRows] = await connection.query(
@@ -187,37 +256,89 @@ export async function evaluateScheme(
           new Error("This offer has reached its redemption limit."),
           { status: 409 },
         );
-      if (offer.offer_type === "bogo") offerMessages.push(`${offer.title} was not applied because its redemption limit has been reached.`);
+      if (offer.offer_type === "bogo")
+        offerMessages.push(
+          `${offer.title} was not applied because its redemption limit has been reached.`,
+        );
       continue;
     }
-    const eligibleSubtotal = money(eligibleServiceIds.reduce((sum, id) => sum + Number(serviceById.get(id).price) * serviceQuantities[id], 0));
+    const eligibleSubtotal = money(
+      eligibleServiceIds.reduce(
+        (sum, id) =>
+          sum + Number(serviceById.get(id).price) * serviceQuantities[id],
+        0,
+      ),
+    );
     if (offer.offer_type === "bogo") {
       const requiredIds = jsonIds(offer.service_ids_json);
       const configuredRewardIds = jsonIds(offer.reward_service_ids_json);
-      if (findBogoServiceOverlap(requiredIds, [...configuredRewardIds, ...(offer.reward_service_id ? [String(offer.reward_service_id)] : [])]))
-        throw Object.assign(new Error("This BOGO offer has a service configured as both paid and free."), { status: 400 });
-      const requiredQuantities = typeof offer.required_service_quantities_json === "string"
-        ? JSON.parse(offer.required_service_quantities_json || "{}")
-        : offer.required_service_quantities_json || {};
-      const allRequiredSelected = requiredIds.length > 0 && requiredIds.every((id) => serviceById.has(id));
+      if (
+        findBogoServiceOverlap(requiredIds, [
+          ...configuredRewardIds,
+          ...(offer.reward_service_id ? [String(offer.reward_service_id)] : []),
+        ])
+      )
+        throw Object.assign(
+          new Error(
+            "This BOGO offer has a service configured as both paid and free.",
+          ),
+          { status: 400 },
+        );
+      const requiredQuantities =
+        typeof offer.required_service_quantities_json === "string"
+          ? JSON.parse(offer.required_service_quantities_json || "{}")
+          : offer.required_service_quantities_json || {};
+      const allRequiredSelected =
+        requiredIds.length > 0 &&
+        requiredIds.every((id) => serviceById.has(id));
       if (!allRequiredSelected) {
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error("Select all required services for this offer."), { status: 400 });
-        offerMessages.push(`${offer.title} was not applied: select all of its required services and quantities.`);
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(
+            new Error("Select all required services for this offer."),
+            { status: 400 },
+          );
+        offerMessages.push(
+          `${offer.title} was not applied: select all of its required services and quantities.`,
+        );
         continue;
       }
-      const requiredQuantitiesMet = requiredIds.every((id) => Number(serviceQuantities[id] || 0) >= Number(requiredQuantities[id] || 0));
+      const requiredQuantitiesMet = requiredIds.every(
+        (id) =>
+          Number(serviceQuantities[id] || 0) >=
+          Number(requiredQuantities[id] || 0),
+      );
       if (!requiredQuantitiesMet) {
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error("The selected paid service quantities do not meet this BOGO offer's requirements."), { status: 400 });
-        offerMessages.push(`${offer.title} was not applied: increase the required paid service quantities.`);
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(
+            new Error(
+              "The selected paid service quantities do not meet this BOGO offer's requirements.",
+            ),
+            { status: 400 },
+          );
+        offerMessages.push(
+          `${offer.title} was not applied: increase the required paid service quantities.`,
+        );
         continue;
       }
       let freeServiceQuantities;
       let rewardTargets;
       if (configuredRewardIds.length) {
-        const selection = normalizeBogoRewardSelection(rewardServiceQuantities, configuredRewardIds, Number(offer.max_reward_count || 1));
+        const selection = normalizeBogoRewardSelection(
+          rewardServiceQuantities,
+          configuredRewardIds,
+          Number(offer.max_reward_count || 1),
+        );
         if (!selection) {
-          if (code || schemeId || bogoOfferId) throw Object.assign(new Error(`Choose between 1 and ${Number(offer.max_reward_count || 1)} valid free rewards for this offer.`), { status: 400 });
-          offerMessages.push(`${offer.title}: choose free reward(s) to apply this offer.`);
+          if (code || schemeId || bogoOfferId)
+            throw Object.assign(
+              new Error(
+                `Choose between 1 and ${Number(offer.max_reward_count || 1)} valid free rewards for this offer.`,
+              ),
+              { status: 400 },
+            );
+          offerMessages.push(
+            `${offer.title}: choose free reward(s) to apply this offer.`,
+          );
           continue;
         }
         freeServiceQuantities = selection.quantities;
@@ -226,50 +347,144 @@ export async function evaluateScheme(
           `SELECT id,name,price,duration_minutes FROM services WHERE shop_id=? AND enabled=1 AND id IN (${rewardIds.map(() => "?").join(",")})`,
           [shopId, ...rewardIds],
         );
-        if (rows.length !== rewardIds.length) throw Object.assign(new Error("One or more selected free rewards are no longer active in this shop."), { status: 400 });
+        if (rows.length !== rewardIds.length)
+          throw Object.assign(
+            new Error(
+              "One or more selected free rewards are no longer active in this shop.",
+            ),
+            { status: 400 },
+          );
         rewardTargets = rows;
       } else {
-        if (hasRewardSelection) throw Object.assign(new Error("This existing offer does not allow reward selection."), { status: 400 });
+        if (hasRewardSelection)
+          throw Object.assign(
+            new Error("This existing offer does not allow reward selection."),
+            { status: 400 },
+          );
         const [rewardRows] = await connection.query(
           "SELECT id,name,price,duration_minutes FROM services WHERE shop_id=? AND id=? AND enabled=1 LIMIT 1",
           [shopId, offer.reward_service_id],
         );
         const legacyReward = rewardRows[0];
-        const reward = legacyReward ? calculateBogoReward(requiredIds.map((id) => serviceById.get(id)), serviceQuantities, requiredQuantities, Number(offer.free_quantity || 0), legacyReward) : null;
+        const reward = legacyReward
+          ? calculateBogoReward(
+              requiredIds.map((id) => serviceById.get(id)),
+              serviceQuantities,
+              requiredQuantities,
+              Number(offer.free_quantity || 0),
+              legacyReward,
+            )
+          : null;
         if (!reward) {
-          if (code || schemeId || bogoOfferId) throw Object.assign(new Error("The required services, quantities, or reward service are no longer valid for this offer."), { status: 400 });
-          offerMessages.push(`${offer.title} was not applied because its required quantities or configured reward service are unavailable.`);
+          if (code || schemeId || bogoOfferId)
+            throw Object.assign(
+              new Error(
+                "The required services, quantities, or reward service are no longer valid for this offer.",
+              ),
+              { status: 400 },
+            );
+          offerMessages.push(
+            `${offer.title} was not applied because its required quantities or configured reward service are unavailable.`,
+          );
           continue;
         }
         freeServiceQuantities = { [reward.serviceId]: reward.quantity };
         rewardTargets = [legacyReward];
       }
       const rewardIds = Object.keys(freeServiceQuantities);
-      const rewardsById = new Map(rewardTargets.map((reward) => [String(reward.id), reward]));
-      const rewardCount = Object.values(freeServiceQuantities).reduce((sum, quantity) => sum + Number(quantity), 0);
-      const discount = money(rewardIds.reduce((sum, id) => sum + Number(rewardsById.get(id).price) * Number(freeServiceQuantities[id]), 0));
+      const rewardsById = new Map(
+        rewardTargets.map((reward) => [String(reward.id), reward]),
+      );
+      const rewardCount = Object.values(freeServiceQuantities).reduce(
+        (sum, quantity) => sum + Number(quantity),
+        0,
+      );
+      const discount = money(
+        rewardIds.reduce(
+          (sum, id) =>
+            sum +
+            Number(rewardsById.get(id).price) *
+              Number(freeServiceQuantities[id]),
+          0,
+        ),
+      );
       if (!isOfferValueWithinCap(discount, offer.maximum_discount)) {
         const message = `The selected BOGO rewards exceed this offer's maximum reward value of ₹${Number(offer.maximum_discount).toFixed(2)}.`;
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error(message), { status: 400 });
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(new Error(message), { status: 400 });
         offerMessages.push(`${offer.title} was not applied: ${message}`);
         continue;
       }
-      const rewardDuration = rewardIds.reduce((sum, id) => sum + Number(rewardsById.get(id).duration_minutes) * Number(freeServiceQuantities[id]), 0);
-      const rewardNames = rewardIds.map((id) => ({ id, name: rewardsById.get(id).name, quantity: Number(freeServiceQuantities[id]) }));
+      const rewardDuration = rewardIds.reduce(
+        (sum, id) =>
+          sum +
+          Number(rewardsById.get(id).duration_minutes) *
+            Number(freeServiceQuantities[id]),
+        0,
+      );
+      const rewardNames = rewardIds.map((id) => ({
+        id,
+        name: rewardsById.get(id).name,
+        quantity: Number(freeServiceQuantities[id]),
+      }));
       const eligible = {
-        schemeId: offer.id, discountAmount: discount, originalAmount: money(baseAmount + discount),
-        discountedSubtotal: baseAmount, freeServiceQuantities,
-        rewardServiceQuantities: configuredRewardIds.length ? freeServiceQuantities : {},
-        duration: services.reduce((sum, service) => sum + Number(service.duration_minutes) * serviceQuantities[String(service.id)], 0) + rewardDuration,
+        schemeId: offer.id,
+        discountAmount: discount,
+        originalAmount: money(baseAmount + discount),
+        discountedSubtotal: baseAmount,
+        freeServiceQuantities,
+        rewardServiceQuantities: configuredRewardIds.length
+          ? freeServiceQuantities
+          : {},
+        duration:
+          services.reduce(
+            (sum, service) =>
+              sum +
+              Number(service.duration_minutes) *
+                serviceQuantities[String(service.id)],
+            0,
+          ) + rewardDuration,
         promoCode: offer.promo_code || "",
-        scheme: { id: offer.id, title: offer.title, offerType: "bogo", requiredServices: requiredIds.map((id) => ({ id, name: serviceById.get(id).name, quantity: Number(requiredQuantities[id]) })), buyQuantity: Object.values(requiredQuantities).reduce((sum, qty) => sum + Number(qty), 0), freeQuantity: rewardCount, maxRewardCount: Number(offer.max_reward_count || offer.free_quantity || 1), rewardServiceId: rewardIds[0], rewardServiceName: rewardsById.get(rewardIds[0])?.name, rewardServices: rewardNames },
+        scheme: {
+          id: offer.id,
+          title: offer.title,
+          offerType: "bogo",
+          requiredServices: requiredIds.map((id) => ({
+            id,
+            name: serviceById.get(id).name,
+            quantity: Number(requiredQuantities[id]),
+          })),
+          buyQuantity: Object.values(requiredQuantities).reduce(
+            (sum, qty) => sum + Number(qty),
+            0,
+          ),
+          freeQuantity: rewardCount,
+          maxRewardCount: Number(
+            offer.max_reward_count || offer.free_quantity || 1,
+          ),
+          rewardServiceId: rewardIds[0],
+          rewardServiceName: rewardsById.get(rewardIds[0])?.name,
+          rewardServices: rewardNames,
+        },
       };
       const [barberCanReward] = await connection.query(
         `SELECT service_id FROM barber_services WHERE barber_id=? AND service_id IN (${[...requiredIds, ...rewardIds].map(() => "?").join(",")})`,
         [barberId, ...requiredIds, ...rewardIds],
       );
-      if (!barberCanFulfillBogo(barberCanReward.map((row) => row.service_id), requiredIds, rewardIds)) {
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error(`The selected barber cannot provide all required services for ${offer.title}, including the selected free reward(s). Choose another barber or change the selected services.`), { status: 400 });
+      if (
+        !barberCanFulfillBogo(
+          barberCanReward.map((row) => row.service_id),
+          requiredIds,
+          rewardIds,
+        )
+      ) {
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(
+            new Error(
+              `The selected barber cannot provide all required services for ${offer.title}, including the selected free reward(s). Choose another barber or change the selected services.`,
+            ),
+            { status: 400 },
+          );
         ineligibleBogoBarber = true;
         continue;
       }
@@ -278,15 +493,33 @@ export async function evaluateScheme(
         [shopId, ...rewardIds, bookingDate],
       );
       if (unavailableReward.length) {
-        if (code || schemeId || bogoOfferId) throw Object.assign(new Error("One or more selected free services are unavailable on the selected date."), { status: 409 });
-        offerMessages.push(`${offer.title} was not applied because one or more selected rewards are unavailable on the selected date.`);
+        if (code || schemeId || bogoOfferId)
+          throw Object.assign(
+            new Error(
+              "One or more selected free services are unavailable on the selected date.",
+            ),
+            { status: 409 },
+          );
+        offerMessages.push(
+          `${offer.title} was not applied because one or more selected rewards are unavailable on the selected date.`,
+        );
         continue;
       }
       if (code || schemeId || bogoOfferId) return eligible;
-      if (!bestAutomatic || eligible.discountAmount > bestAutomatic.discountAmount) bestAutomatic = eligible;
+      if (
+        !bestAutomatic ||
+        eligible.discountAmount > bestAutomatic.discountAmount
+      )
+        bestAutomatic = eligible;
       continue;
     }
-    if (hasRewardSelection) throw Object.assign(new Error("Free rewards can only be selected for an eligible BOGO offer."), { status: 400 });
+    if (hasRewardSelection)
+      throw Object.assign(
+        new Error(
+          "Free rewards can only be selected for an eligible BOGO offer.",
+        ),
+        { status: 400 },
+      );
     const discount = calculateOfferDiscount({
       eligibleSubtotal,
       baseAmount,
@@ -334,11 +567,29 @@ export async function evaluateScheme(
       bestAutomatic = eligible;
   }
   if (bestAutomatic) {
-    if (hasRewardSelection && bestAutomatic.scheme?.offerType !== "bogo") throw Object.assign(new Error("Free rewards can only be selected for an eligible BOGO offer."), { status: 400 });
+    if (hasRewardSelection && bestAutomatic.scheme?.offerType !== "bogo")
+      throw Object.assign(
+        new Error(
+          "Free rewards can only be selected for an eligible BOGO offer.",
+        ),
+        { status: 400 },
+      );
     return { ...bestAutomatic, offerMessages };
   }
-  if (ineligibleBogoBarber) throw Object.assign(new Error("The selected barber cannot provide the free service for this BOGO offer. Choose an eligible barber or change the selected services."), { status: 400 });
-  if (hasRewardSelection) throw Object.assign(new Error("Free rewards can only be selected for an eligible BOGO offer."), { status: 400 });
+  if (ineligibleBogoBarber)
+    throw Object.assign(
+      new Error(
+        "The selected barber cannot provide the free service for this BOGO offer. Choose an eligible barber or change the selected services.",
+      ),
+      { status: 400 },
+    );
+  if (hasRewardSelection)
+    throw Object.assign(
+      new Error(
+        "Free rewards can only be selected for an eligible BOGO offer.",
+      ),
+      { status: 400 },
+    );
   return {
     schemeId: null,
     discountAmount: 0,
@@ -350,4 +601,3 @@ export async function evaluateScheme(
     offerMessages,
   };
 }
-

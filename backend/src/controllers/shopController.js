@@ -24,16 +24,7 @@ import { localDateKey, isValidDateKey } from "../utils/time.js";
 import { AppError } from "../utils/AppError.js";
 import { writeAuditLog } from "../services/auditLogService.js";
 import { recordBookingTransition } from "../services/bookingStateMachine.js";
-import {
-  authStateKey,
-  cacheDelete,
-  cacheGet,
-  cacheSet,
-  invalidateAuthStates,
-  invalidateShopCache,
-  shopDetailKey,
-  shopQueueSummaryKey,
-} from "../services/redisCache.js";
+import { getShopList } from "../services/shopListCache.js";
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -543,39 +534,6 @@ async function hydrateShops(shopRows, audience = "public") {
 const hydrateShop = async (row, audience = "public") =>
   (await hydrateShops([row], audience))[0];
 
-async function cachedRatings(shopRows) {
-  const cached = await Promise.all(
-    shopRows.map((shop) => cacheGet(`shop:${shop.id}:rating`)),
-  );
-  const ratings = new Map();
-  const missing = [];
-  shopRows.forEach((shop, index) => {
-    if (cached[index]) ratings.set(shop.id, cached[index]);
-    else missing.push(shop.id);
-  });
-  if (missing.length) {
-    const [rows] = await pool.query(
-      `SELECT shop_id,COUNT(*) AS review_count,ROUND(AVG(rating),2) AS avg_rating
-       FROM booking_reviews WHERE shop_id IN (?) GROUP BY shop_id`,
-      [missing],
-    );
-    const fresh = new Map(
-      rows.map((row) => [
-        row.shop_id,
-        { count: Number(row.review_count), avg: Number(row.avg_rating || 0) },
-      ]),
-    );
-    await Promise.all(
-      missing.map(async (shopId) => {
-        const aggregate = fresh.get(shopId) || { count: 0, avg: 0 };
-        ratings.set(shopId, aggregate);
-        await cacheSet(`shop:${shopId}:rating`, aggregate, 600);
-      }),
-    );
-  }
-  return ratings;
-}
-
 /**
  * Lightweight hydration for the public shops listing (GET /shops).
  * Key differences from hydrateShops:
@@ -728,99 +686,32 @@ async function hydrateShopsLite(shopRows) {
 /* Shops                                                               */
 /* ------------------------------------------------------------------ */
 
-export function buildQueueSummaryMap(rows = []) {
-  const byShop = {};
-  for (const row of rows) {
-    if (!row?.shop_id || !row?.barber_id) continue;
-    if (!byShop[row.shop_id]) byShop[row.shop_id] = {};
-    byShop[row.shop_id][row.barber_id] = {
-      queueCount: Number(row.queue_count || 0),
-      waitMinutes: Number(row.wait_minutes || 0),
-    };
-  }
-  return byShop;
-}
-
-export async function getPublicQueueSummary(_req, res) {
-  const key = shopQueueSummaryKey();
-  const cached = await cacheGet(key);
-  if (cached && typeof cached === "object") {
-    return res.json(cached);
-  }
-  const [rows] = await pool.query(
-    `SELECT b.shop_id, b.barber_id,
-            COUNT(*) AS queue_count,
-            COALESCE(SUM(b.duration_minutes), 0) AS wait_minutes
-     FROM payment_bookings b
-     JOIN shops s ON s.id = b.shop_id
-     WHERE s.status='approved' AND s.active=1
-       AND b.status='accepted'
-       AND b.deleted_at IS NULL
-       AND COALESCE(b.queue_status, 'Waiting') IN ('Waiting', 'Your Turn', 'In Service')
-     GROUP BY b.shop_id, b.barber_id`,
-  );
-  const summary = buildQueueSummaryMap(rows);
-  await cacheSet(key, summary, 4);
-  res.json(summary);
-}
+// If-None-Match may be "*", one validator or a comma-separated list, weak (W/) or strong.
+// Express's req.fresh is not used on purpose: it ignores the validator whenever the request also carries
+// "Cache-Control: no-cache", and browsers add that header when a script sets If-None-Match itself.
+const etagMatches = (header, etag) => {
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  const strip = (v) => v.trim().replace(/^W\//, "");
+  return header.split(",").some((candidate) => strip(candidate) === strip(etag));
+};
 
 export async function listApproved(req, res) {
-  const cached = await cacheGet("shops:approved:v1");
-  if (cached) {
-    res.set("ETag", cached.etag);
-    res.set("Cache-Control", "no-cache");
-    if (req.headers["if-none-match"] === cached.etag) return res.sendStatus(304);
-    return res.json(cached.data);
-  }
-  const [rows] = await pool.query(
-    `SELECT ${SHOP_PUBLIC_COLUMNS} FROM shops WHERE status='approved' AND active=1 ORDER BY created_at DESC`,
-  );
-  const hydrated = await hydrateShops(rows);
-  const ratings = await cachedRatings(rows);
-  for (const shop of hydrated) {
-    const aggregate = ratings.get(shop.id);
-    if (aggregate) {
-      shop.rating = aggregate.avg;
-      shop.review_count = aggregate.count;
-    }
-  }
-  const etag = `"${crypto
-    .createHash("sha256")
-    .update(JSON.stringify(hydrated))
-    .digest("hex")
-    .slice(0, 16)}"`;
-  res.set("ETag", etag);
-  res.set("Cache-Control", "no-cache");
-  if (req.headers["if-none-match"] === etag) return res.sendStatus(304);
-  await cacheSet("shops:approved:v1", { data: hydrated, etag }, 90);
-  res.json(hydrated);
-}
-
-export async function getApprovedShop(req, res) {
-  const shopId = String(req.params.id || "");
-  const cached = await cacheGet(shopDetailKey(shopId));
-  if (cached) return res.json(cached);
-  const [rows] = await pool.query(
-    `SELECT ${SHOP_PUBLIC_COLUMNS} FROM shops
-     WHERE id=? AND status='approved' AND active=1 LIMIT 1`,
-    [shopId],
-  );
-  if (!rows.length) return res.status(404).json({ message: "Shop not found." });
-  const [shop] = await hydrateShops(rows);
-  const [rating] = await pool.query(
-    `SELECT COUNT(*) AS review_count,ROUND(AVG(rating),2) AS avg_rating
-     FROM booking_reviews WHERE shop_id=?`,
-    [shopId],
-  );
-  const aggregate = {
-    count: Number(rating[0].review_count),
-    avg: Number(rating[0].avg_rating || 0),
-  };
-  await cacheSet(`shop:${shopId}:rating`, aggregate, 600);
-  shop.rating = aggregate.avg;
-  shop.review_count = aggregate.count;
-  await cacheSet(shopDetailKey(shopId), shop, 300);
-  res.json(shop);
+  // Same payload as before, but built once and shared (see services/shopListCache.js) instead of
+  // running ~10 queries per request. The strong ETag lets browsers revalidate with a 304.
+  const cached = await getShopList(async () => {
+    const [rows] = await pool.query(
+      `SELECT ${SHOP_PUBLIC_COLUMNS} FROM shops WHERE status='approved' AND active=1 ORDER BY created_at DESC`,
+    );
+    return hydrateShops(rows);
+  });
+  res.set({
+    ETag: cached.etag,
+    // Public data, but always revalidate so a customer never sees a stale list.
+    "Cache-Control": "public, no-cache",
+  });
+  if (etagMatches(req.headers["if-none-match"], cached.etag)) return res.status(304).end();
+  res.type("application/json").send(cached.body);
 }
 
 export async function listMine(req, res) {
@@ -1035,7 +926,6 @@ export async function createShop(req, res) {
 
     await connection.commit();
 
-    await invalidateShopCache(id);
     const [rows] = await pool.query(`SELECT ${SHOP_OWNER_COLUMNS} FROM shops WHERE id=?`, [id]);
     res.status(201).json(await hydrateShop(rows[0], "owner"));
   } catch (error) {
@@ -1313,10 +1203,6 @@ export async function updateShop(req, res) {
     connection.release();
   }
 
-  await invalidateShopCache(shopId, {
-    unavailability: b.availability !== undefined || b.hours !== undefined,
-    queue: true,
-  });
   const [rows] = await pool.query(
     `SELECT ${SHOP_OWNER_COLUMNS} FROM shops WHERE id=? LIMIT 1`,
     [shopId],
@@ -1356,10 +1242,6 @@ export async function endEmergencyClosure(req, res) {
   );
   if (!result.affectedRows)
     throw AppError.notFound("Active emergency closure not found.", "CLOSURE_NOT_FOUND");
-  await invalidateShopCache(req.params.id, {
-    queue: true,
-    unavailability: true,
-  });
   res.json({ ok: true });
 }
 
@@ -1387,14 +1269,8 @@ export async function updateStatus(req, res) {
     return res.json({ ok: true, status });
   }
   const connection = await pool.getConnection();
-  let coOwnerIds = [];
   try {
     await connection.beginTransaction();
-    const [coOwners] = await connection.query(
-      "SELECT id FROM shop_co_owners WHERE shop_id=?",
-      [req.params.id],
-    );
-    coOwnerIds = coOwners.map((row) => row.id);
     const [shops] = await connection.query(
       "SELECT status FROM shops WHERE id=? FOR UPDATE",
       [req.params.id],
@@ -1428,27 +1304,13 @@ export async function updateStatus(req, res) {
   } finally {
     connection.release();
   }
-  await invalidateShopCache(req.params.id, {
-    queue: true,
-    unavailability: true,
-  });
-  await cacheDelete(
-    authStateKey("shop", req.params.id),
-    ...coOwnerIds.map((id) => authStateKey("co_owner", id)),
-  );
   res.json({ ok: true, status });
 }
 
 export async function resubmit(req, res) {
   const connection = await pool.getConnection();
-  let coOwnerIds = [];
   try {
     await connection.beginTransaction();
-    const [coOwners] = await connection.query(
-      "SELECT id FROM shop_co_owners WHERE shop_id=?",
-      [req.params.id],
-    );
-    coOwnerIds = coOwners.map((row) => row.id);
     const [shops] = await connection.query(
       "SELECT status FROM shops WHERE id=? AND owner_id=? FOR UPDATE",
       [req.params.id, req.user.sub],
@@ -1473,27 +1335,13 @@ export async function resubmit(req, res) {
   } finally {
     connection.release();
   }
-  await invalidateShopCache(req.params.id, {
-    queue: true,
-    unavailability: true,
-  });
-  await cacheDelete(
-    authStateKey("shop", req.params.id),
-    ...coOwnerIds.map((id) => authStateKey("co_owner", id)),
-  );
   res.json({ ok: true, status: "pending" });
 }
 
 export async function deleteShop(req, res) {
   const connection = await pool.getConnection();
-  let coOwnerIds = [];
   try {
     await connection.beginTransaction();
-    const [coOwners] = await connection.query(
-      "SELECT id FROM shop_co_owners WHERE shop_id=?",
-      [req.params.id],
-    );
-    coOwnerIds = coOwners.map((row) => row.id);
     const [shops] = await connection.query(
       "SELECT id,name,status FROM shops WHERE id=? AND owner_id=? FOR UPDATE",
       [req.params.id, req.user.sub],
@@ -1518,14 +1366,6 @@ export async function deleteShop(req, res) {
   } finally {
     connection.release();
   }
-  await invalidateShopCache(req.params.id, {
-    queue: true,
-    unavailability: true,
-  });
-  await cacheDelete(
-    authStateKey("shop", req.params.id),
-    ...coOwnerIds.map((id) => authStateKey("co_owner", id)),
-  );
   res.json({ ok: true });
 }
 
@@ -1582,7 +1422,6 @@ export async function createService(req, res) {
     [id, shopId, name, price, duration],
   );
 
-  await invalidateShopCache(shopId);
   res.status(201).json({
     existing: false,
     service: { id, shopId, name, price, duration, enabled: true },
@@ -1629,10 +1468,6 @@ export async function listPublicServiceUnavailability(req, res) {
   if (!isValidDateKey(date))
     return res.status(400).json({ message: "Enter a valid booking date." });
 
-  const cacheKey = `shop:${req.params.id}:unavail`;
-  const cached = await cacheGet(cacheKey);
-  if (cached) return res.json(cached[date] || []);
-
   let rows;
   try {
     [rows] = await pool.query(
@@ -1640,8 +1475,8 @@ export async function listPublicServiceUnavailability(req, res) {
        FROM service_unavailability u
        JOIN services s ON s.id=u.service_id
        JOIN shops sh ON sh.id=u.shop_id AND sh.status='approved' AND sh.active=1
-       WHERE u.shop_id=? AND s.enabled=1`,
-      [req.params.id],
+       WHERE u.shop_id=? AND u.unavailable_date=? AND s.enabled=1`,
+      [req.params.id, date],
     );
   } catch (error) {
     if (error.code === "ER_NO_SUCH_TABLE")
@@ -1651,17 +1486,14 @@ export async function listPublicServiceUnavailability(req, res) {
     throw error;
   }
 
-  const byDate = {};
-  for (const row of rows) {
-    const rowDate = new Date(row.unavailable_date).toISOString().slice(0, 10);
-    (byDate[rowDate] ||= []).push({
+  res.json(
+    rows.map((row) => ({
       serviceId: row.service_id,
       serviceName: row.name,
+      date,
       reason: row.reason || "",
-    });
-  }
-  await cacheSet(cacheKey, byDate, 600);
-  res.json(byDate[date] || []);
+    })),
+  );
 }
 
 export async function saveServiceUnavailability(req, res) {
@@ -1686,7 +1518,6 @@ export async function saveServiceUnavailability(req, res) {
       "SELECT id, DATE_FORMAT(unavailable_date, '%Y-%m-%d') AS date, reason FROM service_unavailability WHERE shop_id=? AND service_id=? AND unavailable_date=? LIMIT 1",
       [req.params.id, req.params.serviceId, date],
     );
-    await invalidateShopCache(req.params.id, { unavailability: true });
     res.json({
       restriction: {
         id: rows[0].id,
@@ -1714,7 +1545,6 @@ export async function removeServiceUnavailability(req, res) {
     return res
       .status(404)
       .json({ message: "Availability restriction not found." });
-  await invalidateShopCache(req.params.id, { unavailability: true });
   res.json({ message: "Availability restriction removed." });
 }
 
@@ -1803,7 +1633,6 @@ export async function createBarber(req, res) {
     connection.release();
   }
 
-  await invalidateShopCache(shopId);
   const [rows] = await pool.query(
     `SELECT ${BARBER_COLUMNS} FROM barbers WHERE id=?`,
     [id],
@@ -1935,7 +1764,6 @@ export async function updateBarber(req, res) {
     connection.release();
   }
 
-  await invalidateShopCache(shopId);
   const [[rows], [maps]] = await Promise.all([
     pool.query(`SELECT ${BARBER_COLUMNS} FROM barbers WHERE id=?`, [barberId]),
     pool.query("SELECT service_id FROM barber_services WHERE barber_id=?", [
@@ -2108,7 +1936,6 @@ export async function updateCoOwner(req, res) {
   const row = await fetchCoOwner(coOwnerId);
   if (!row) return res.status(404).json({ message: "Co-owner not found." });
 
-  await invalidateAuthStates("co_owner", [coOwnerId]);
   res.json({ coOwner: mapCoOwner(row) });
 }
 
@@ -2122,6 +1949,5 @@ export async function deleteCoOwner(req, res) {
   );
   if (!result.affectedRows)
     return res.status(404).json({ message: "Co-owner not found." });
-  await invalidateAuthStates("co_owner", [coOwnerId]);
   res.json({ ok: true });
 }

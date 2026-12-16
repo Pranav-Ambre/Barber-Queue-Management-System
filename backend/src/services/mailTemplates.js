@@ -13,8 +13,7 @@ export const escapeHtml = (value) =>
     .replace(/'/g, "&#39;");
 
 const nl2br = (value) => escapeHtml(value).replace(/\r?\n/g, "<br>");
-const dash = (value) =>
-  value === undefined || value === null || value === "" ? "—" : value;
+const dash = (value) => (value === undefined || value === null || value === "" ? "—" : value);
 
 const wrap = (heading, innerHtml, footer = "") =>
   `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#33281f"><h2 style="margin-bottom:8px">${escapeHtml(heading)}</h2>${innerHtml}${footer}</div>`;
@@ -80,18 +79,9 @@ export function bookingNotificationTemplate(data) {
 }
 
 const CLOSURE_HEADINGS = {
-  emergency: [
-    "Temporary emergency closure",
-    "will be temporarily closed due to an emergency",
-  ],
-  annual: [
-    "Scheduled shop closure",
-    "has scheduled a closure on a date you have booked",
-  ],
-  suspension: [
-    "Shop temporarily unavailable",
-    "has been closed by the Barber Queue administrators",
-  ],
+  emergency: ["Temporary emergency closure", "will be temporarily closed due to an emergency"],
+  annual: ["Scheduled shop closure", "has scheduled a closure on a date you have booked"],
+  suspension: ["Shop temporarily unavailable", "has been closed by the Barber Queue administrators"],
 };
 
 /**
@@ -105,8 +95,7 @@ export function closureTemplate(data) {
   const shop = data.shopName || "The shop";
   const start = data.startAt ? formatIST(data.startAt) : "now";
   const end = data.endAt ? formatIST(data.endAt) : "further notice";
-  const reason =
-    data.reason || (kind === "annual" ? "Scheduled closure" : "Closure");
+  const reason = data.reason || (kind === "annual" ? "Scheduled closure" : "Closure");
   const choices =
     "Your booking is on hold. Open My Queue in the Barber Queue app and choose to either wait for the shop to reopen, or get your payment back (you will be asked which phone number to send the refund to).";
   const link = data.queueUrl ? `\n\nOpen My Queue: ${data.queueUrl}` : "";

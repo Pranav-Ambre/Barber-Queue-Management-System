@@ -18,6 +18,7 @@ import { activeOf, etaFor } from "../../utils/ownerEta";
 import { distanceKm, getCurrentLocation } from "../../utils/location";
 import { Badge, Empty } from "../../components/common/ui";
 import { api } from "../../services/api";
+import { subscribe } from "../../services/realtime";
 import useConfirmDialog from "../../components/common/useConfirmDialog";
 import { notifySuccess } from "../../utils/toast";
 
@@ -129,21 +130,24 @@ export default function MyQueue() {
 
   useEffect(() => {
     let cancelled = false;
+    let latest = 0; // only the newest read may update the screen
     const loadEdits = async () => {
+      const mine = ++latest;
       try {
         const { data } = await api.get("/bookings/service-edits/mine", {
           toastOnError: false,
         });
-        if (!cancelled) setServiceEdits(data || []);
+        if (!cancelled && mine === latest) setServiceEdits(data || []);
       } catch {
-        if (!cancelled) setServiceEdits([]);
+        if (!cancelled && mine === latest) setServiceEdits([]);
       }
     };
     loadEdits();
-    const timer = setInterval(loadEdits, 8000);
+    // Server-Sent Events replace the old 8-second polling: re-read when the shop answers a request.
+    const unsubscribe = subscribe(["serviceEdits"], loadEdits);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      unsubscribe();
     };
   }, []);
 
@@ -191,14 +195,14 @@ export default function MyQueue() {
   );
 
   useEffect(() => {
-    if (!hasAcceptedBooking || visibleQueues.length) return undefined;
+    if (!hasAcceptedBooking || customerQueues.length) return undefined;
     refreshBookings();
     const retry = setInterval(() => {
       refreshBookings();
     }, 2000);
     return () => clearInterval(retry);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAcceptedBooking, visibleQueues.length]);
+  }, [hasAcceptedBooking, customerQueues.length]);
 
   if (!visibleQueues.length)
     return (
@@ -387,150 +391,78 @@ export default function MyQueue() {
         </span>
       </div>
 
-      {visibleQueues.length > 1 && (
-        <div className="queue-ticket-list" aria-label="Your queue bookings">
-          <span className="queue-switcher-label">Your tickets</span>
-          <div className="queue-ticket-options">
-            {visibleQueues.map((q) => {
-              const qActive = activeOf(q.shop.queues?.[q.barberId] || []);
-              const pos = qActive.findIndex((e) => e.id === q.entry.id) + 1;
-              const isActive = activeStatuses.includes(q.entry.status);
-              return (
-                <button
-                  key={q.entry.id}
-                  type="button"
-                  onClick={() => setSelectedId(q.entry.id)}
-                  aria-pressed={selected.entry.id === q.entry.id}
-                  className={`queue-ticket-option ${selected.entry.id === q.entry.id ? "is-selected" : ""}`}
-                >
-                  <span className="queue-ticket-token">#{q.entry.token}</span>
-                  <span className="queue-ticket-copy">
-                    <strong>{q.shop.name}</strong>
-                    <small>
-                      {isActive && pos ? `Position ${pos}` : q.entry.status}
-                    </small>
-                    <small>
-                      {q.entry.beneficiary?.isSelf === false
-                        ? `For ${q.entry.beneficiary.name} · `
-                        : "For myself · "}
-                      {q.barber?.name || "Barber"}
-                    </small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <section className="queue-live-panel">
-        <div className="queue-live-summary">
-          <div className="queue-live-token">
-            <p className="label">QUEUE TOKEN</p>
-            <div className="queue-token-line">
-              <h2>#{entry.token}</h2>
-              <Badge
-                tone={
-                  entry.status === "In Service" || entry.status === "Completed"
-                    ? "ok"
-                    : entry.status === "Your Turn"
-                      ? "warn"
-                      : entry.status === "Cancelled"
-                        ? "alert"
-                        : "info"
-                }
-              >
-                {entry.status}
-              </Badge>
-            </div>
-            <p className="queue-shop-name">
-              <Store size={16} />
-              {shop.name}
-            </p>
-          </div>
-          <div className="queue-live-metrics">
-            {activeStatuses.includes(entry.status) && (
-              <div className="queue-live-metric queue-position-metric">
-                <span className="queue-metric-icon">
-                  <Users size={17} />
-                </span>
-                <div>
-                  <span className="label">Queue position</span>
-                  <strong>{position ? `#${position}` : "—"}</strong>
-                  <small>
-                    {position
-                      ? `${Math.max(position - 1, 0)} customer${Math.max(position - 1, 0) === 1 ? "" : "s"} ahead`
-                      : "Updating position"}
-                  </small>
-                </div>
-              </div>
-            )}
-            <div className="queue-live-metric queue-wait-metric">
-              <span className="queue-metric-icon">
-                <Clock3 size={17} />
-              </span>
-              <div>
-                <span className="label">Estimated wait</span>
-                <strong>
-                  {entry.status === "Your Turn" ||
-                  entry.status === "In Service" ? (
-                    "Now"
-                  ) : entry.status === "Waiting" ? (
-                    <LiveWait id={entry.id} minutes={wait} />
-                  ) : (
-                    "—"
-                  )}
-                </strong>
-                {activeStatuses.includes(entry.status) && (
-                  <small>Live queue estimate</small>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="queue-progress-heading">
-          <span>
-            {activeStatuses.includes(entry.status)
-              ? "Live queue progress"
-              : "Booking progress"}
-          </span>
-          {activeStatuses.includes(entry.status) && (
-            <span className="queue-live-indicator">
-              <i /> LIVE
-            </span>
-          )}
-        </div>
-        <div
-          className="queue-progress"
-          role="list"
-          aria-label={`Booking progress: ${entry.status}`}
-        >
-          {progress.map((stage, i) => (
-            <div
-              key={stage}
-              role="listitem"
-              className={`queue-progress-step ${i < statusIndex ? "is-complete" : ""} ${i === statusIndex ? "is-current" : ""}`}
-              aria-current={i === statusIndex ? "step" : undefined}
+      <div className="space-y-2 mb-10">
+        {visibleQueues.map((q) => {
+          const qActive = activeOf(q.shop.queues?.[q.barberId] || []);
+          const pos = qActive.findIndex((e) => e.id === q.entry.id) + 1;
+          const isActive = activeStatuses.includes(q.entry.status);
+          return (
+            <button
+              key={q.entry.id}
+              onClick={() => setSelectedId(q.entry.id)}
+              className={`w-full text-left border p-4 flex flex-wrap items-center justify-between gap-3 ${selected.entry.id === q.entry.id ? "border-coffee bg-olive/10" : "border-khaki"}`}
             >
-              <span className="queue-progress-node">
-                {i < statusIndex ? <span aria-hidden="true">✓</span> : i + 1}
-              </span>
-              <span className="queue-progress-label">{stage}</span>
-            </div>
-          ))}
-        </div>
+              <div>
+                <span className="font-serif text-3xl">#{q.entry.token}</span>
+                <span className="ml-4 font-medium">{q.shop.name}</span>
+                <p className="text-sm text-coffee/65 mt-1">
+                  {q.entry.beneficiary?.isSelf === false
+                    ? `For ${q.entry.beneficiary.name} · Booked by ${q.entry.name}`
+                    : "For myself"}{" "}
+                  · {q.barber?.name || "Barber"}
+                </p>
+              </div>
+              <div className="flex items-center gap-4">
+                <span className="text-sm">
+                  {isActive && pos ? `Position ${pos}` : q.entry.status}
+                </span>
+                <Badge
+                  tone={
+                    q.entry.status === "Completed"
+                      ? "ok"
+                      : q.entry.status === "Cancelled"
+                        ? "alert"
+                        : q.entry.status === "Your Turn"
+                          ? "warn"
+                          : "info"
+                  }
+                >
+                  {q.entry.status}
+                </Badge>
+              </div>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="queue-status-note">
+      <section>
+        <p className="label">Token</p>
+        <h2 className="text-7xl">#{entry.token}</h2>
+        <div className="flex flex-wrap items-center gap-3 mt-2">
+          <Badge
+            tone={
+              entry.status === "In Service" || entry.status === "Completed"
+                ? "ok"
+                : entry.status === "Your Turn"
+                  ? "warn"
+                  : entry.status === "Cancelled"
+                    ? "alert"
+                    : "info"
+            }
+          >
+            {entry.status}
+          </Badge>
           {entry.status === "Your Turn" && position === 1 && (
-            <div className="queue-your-turn">
-              <span className="queue-your-turn-badge">You&apos;re next</span>
-              <span className="text-sm">Running late?</span>
-              {positionOptions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-gold">
+                You&apos;re next. Running late?
+              </span>
+              {positionOptions.length > 0 && (
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     Move me to
                     <select
+                      name="swapTarget"
                       className="input !w-auto !py-1.5"
                       value={swapTarget}
                       onChange={(event) =>
@@ -546,20 +478,26 @@ export default function MyQueue() {
                   </label>
                   <button
                     className="btn-ghost !py-1.5"
-                    onClick={() =>
-                      queueAction(
+                    disabled={moveBusy}
+                    onClick={async () => {
+                      setMoveBusy(true);
+                      const result = await queueAction(
                         shop.id,
                         selected.barberId,
                         entry.id,
                         "swap",
                         swapTarget,
-                      )
-                    }
+                      );
+                      setMoveBusy(false);
+                      if (result)
+                        notifySuccess(`You are now at position ${swapTarget}.`);
+                    }}
                   >
-                    Update position
+                    {moveBusy ? "Updating..." : "Update position"}
                   </button>
                 </>
-              ) : (
+              )}
+              {positionOptions.length === 0 && (
                 <span className="text-sm text-coffee/65">
                   You are first in this barber&apos;s queue.
                 </span>

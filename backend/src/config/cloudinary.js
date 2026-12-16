@@ -63,7 +63,9 @@ export function uploadImage(buffer, folder, publicId) {
     const stream = client.uploader.upload_stream(
       {
         folder: folder.trim(),
-        ...(publicId ? { public_id: publicId, use_filename: false, unique_filename: false } : {}),
+        ...(publicId
+          ? { public_id: publicId, use_filename: false, unique_filename: false }
+          : {}),
         resource_type: "image",
         timeout: UPLOAD_TIMEOUT_MS,
       },

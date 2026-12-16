@@ -16,9 +16,14 @@ import bookingRoutes from "./routes/bookingRoutes.js";
 import complaintRoutes from "./routes/complaintRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import schemeRoutes from "./routes/schemeRoutes.js";
+import eventRoutes from "./routes/eventRoutes.js";
+import { closeAllClients } from "./services/realtimeHub.js";
 import errorHandler from "./middleware/errorHandler.js";
 import { startMailWorker, stopMailWorker } from "./services/mailService.js";
-import { startSuspensionWatcher, stopSuspensionWatcher } from "./services/suspensionService.js";
+import {
+  startSuspensionWatcher,
+  stopSuspensionWatcher,
+} from "./services/suspensionService.js";
 import { flushLegacyClosureOutbox } from "./services/closureService.js";
 import {
   startScheduledQueueWorker,
@@ -32,7 +37,6 @@ import {
   validateCorsEnvironment,
 } from "./config/httpSecurity.js";
 import { apiRateLimiter } from "./middleware/rateLimit.js";
-import { closeRedis } from "./services/redisCache.js";
 
 dotenv.config();
 
@@ -74,6 +78,14 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
+// Caching policy: everything under /api is per-user or fast-changing, so browsers and proxies must not
+// keep it. The one deliberate exception is GET /api/shops, which sets its own ETag + "no-cache".
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
+app.use("/api/events", eventRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/shops", shopRoutes);
 app.use("/api/reviews", reviewRoutes);
@@ -93,13 +105,21 @@ export function setupGracefulShutdown(server) {
   const shutdown = async (signal) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    logger.info({ signal }, "Shutdown signal received. Starting graceful shutdown...");
+    logger.info(
+      { signal },
+      "Shutdown signal received. Starting graceful shutdown...",
+    );
 
     const forceExitTimer = setTimeout(() => {
-      logger.fatal("Graceful shutdown timeout exceeded (10s). Forcing process exit.");
+      logger.fatal(
+        "Graceful shutdown timeout exceeded (10s). Forcing process exit.",
+      );
       process.exit(1);
     }, 10000);
     forceExitTimer.unref?.();
+
+    // Open SSE streams never end by themselves and would keep server.close() waiting.
+    closeAllClients("server-shutdown");
 
     server.close(async (err) => {
       if (err) {
@@ -119,14 +139,14 @@ export function setupGracefulShutdown(server) {
         await pool.end();
         logger.info("Database connection pool closed.");
 
-        await closeRedis();
-        logger.info("Redis connection closed.");
-
         logger.info("Graceful shutdown completed successfully.");
         clearTimeout(forceExitTimer);
         process.exit(0);
       } catch (shutdownErr) {
-        logger.error({ err: shutdownErr }, "Error during graceful shutdown cleanup");
+        logger.error(
+          { err: shutdownErr },
+          "Error during graceful shutdown cleanup",
+        );
         process.exit(1);
       }
     });
@@ -145,7 +165,10 @@ export async function startServer() {
       await applySchemaFile();
     } catch (error) {
       // Not fatal on its own: the connection check below reports a wrong password/host clearly.
-      logger.error({ err: error }, "Could not apply database/schema.sql. Run it manually if features fail.");
+      logger.error(
+        { err: error },
+        "Could not apply database/schema.sql. Run it manually if features fail.",
+      );
     }
 
     // 2. DB check
@@ -161,7 +184,10 @@ export async function startServer() {
     // 3. Worker start
     logger.info("Starting background queue workers...");
     await flushLegacyClosureOutbox(pool).catch((e) =>
-      logger.warn({ err: e }, "Could not move old closure emails to the outbox"),
+      logger.warn(
+        { err: e },
+        "Could not move old closure emails to the outbox",
+      ),
     );
     startMailWorker();
     startSuspensionWatcher(logger);
@@ -171,9 +197,7 @@ export async function startServer() {
     // 4. Listen
     const port = Number(process.env.PORT || 4000);
     const server = app.listen(port, () => {
-      logger.info(
-        `Barber Queue API running on http://localhost:${port}`,
-      );
+      logger.info(`Barber Queue API running on http://localhost:${port}`);
     });
 
     setupGracefulShutdown(server);

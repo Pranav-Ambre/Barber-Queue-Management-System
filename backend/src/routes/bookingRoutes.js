@@ -1,5 +1,11 @@
 import { Router } from "express";
 import { auth, requirePermission, requireRole } from "../middleware/auth.js";
+import { emitAfter } from "../middleware/realtime.js";
+import {
+  TOPICS,
+  notifyBooking,
+  notifyServiceEdit,
+} from "../services/realtimeEvents.js";
 import {
   paymentQuote,
   submitPayment,
@@ -27,8 +33,20 @@ import {
 
 const router = Router();
 
+// Real-time (SSE): after a successful change, tell the people involved so their screens refresh.
+const BOOKING_TOPICS = [TOPICS.BOOKINGS, TOPICS.NOTIFICATIONS];
+const EDIT_TOPICS = [TOPICS.SERVICE_EDITS, TOPICS.BOOKINGS, TOPICS.NOTIFICATIONS];
+const bookingChanged = (options) =>
+  emitAfter((_req, _body, params) => notifyBooking(params.id, BOOKING_TOPICS, options));
+
 router.post("/payment-quote", auth, requireRole("customer"), paymentQuote);
-router.post("/payment-submit", auth, requireRole("customer"), submitPayment);
+router.post(
+  "/payment-submit",
+  auth,
+  requireRole("customer"),
+  emitAfter((_req, body) => notifyBooking(body?.booking?.id, BOOKING_TOPICS)),
+  submitPayment,
+);
 
 router.get("/mine", auth, requireRole("customer"), listMine);
 router.get("/refunds", auth, requireRole("customer"), listRefunds);
@@ -89,20 +107,31 @@ router.patch(
   auth,
   requireRole("owner", "shop", "co_owner"),
   requirePermission("manage_queue", { resource: "serviceEdit" }),
+  emitAfter((_req, _body, params) =>
+    notifyServiceEdit(params.editId, EDIT_TOPICS, { shopWide: true }),
+  ),
   resolveServiceEdit,
 );
-router.post("/:id/service-edits", auth, requireRole("customer"), requestServiceEdit);
+router.post(
+  "/:id/service-edits",
+  auth,
+  requireRole("customer"),
+  emitAfter((_req, _body, params) => notifyBooking(params.id, EDIT_TOPICS, { shopWide: true })),
+  requestServiceEdit,
+);
 router.patch(
   "/:id/queue-status",
   auth,
   requireRole("customer", "owner", "shop", "co_owner"),
   requirePermission("manage_queue", { resource: "booking" }),
+  bookingChanged({ shopWide: true }),
   setQueueStatus,
 );
 router.delete(
   "/:id/history",
   auth,
   requireRole("owner", "shop"),
+  bookingChanged(),
   deleteBookingHistory,
 );
 
@@ -112,6 +141,7 @@ router.patch(
   auth,
   requireRole("owner", "shop", "co_owner"),
   requirePermission("manage_queue", { resource: "booking" }),
+  bookingChanged({ shopWide: true }),
   acceptBooking,
 );
 router.patch(
@@ -119,6 +149,7 @@ router.patch(
   auth,
   requireRole("owner", "shop", "co_owner"),
   requirePermission("manage_queue", { resource: "booking" }),
+  bookingChanged({ shopWide: true }),
   takePrebooking,
 );
 router.patch(
@@ -126,6 +157,7 @@ router.patch(
   auth,
   requireRole("owner", "shop", "co_owner"),
   requirePermission("manage_queue", { resource: "booking" }),
+  bookingChanged(),
   declineBooking,
 );
 
