@@ -13,13 +13,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
-import {
-  Badge,
-  Empty,
-  Modal,
-  Pagination,
-} from "../../components/common/ui";
-import usePagination from "../../hooks/usePagination";
+import { Badge, Empty, Modal } from "../../components/common/ui";
 import { relativeTime } from "../../utils/relativeTime";
 import { api } from "../../services/api";
 import {
@@ -31,23 +25,6 @@ const bookingDateKey = (value) =>
   /^\d{4}-\d{2}-\d{2}/.test(String(value || ""))
     ? String(value).slice(0, 10)
     : "";
-
-const bookingDisplayStatus = (queueStatus, paymentStatus) => {
-  if (["Waiting", "Your Turn", "In Service"].includes(queueStatus))
-    return "Upcoming";
-  if (["Scheduled", "Prebooked"].includes(queueStatus) || paymentStatus === "Scheduled")
-    return "Scheduled";
-  if (
-    ["Completed", "Cancelled", "Skipped", "No Show", "Emergency Closed"].includes(
-      queueStatus,
-    )
-  )
-    return queueStatus;
-  if (paymentStatus === "Successful") return "Completed";
-  if (paymentStatus === "Cancelled" || paymentStatus === "Refunded")
-    return "Cancelled";
-  return paymentStatus || queueStatus || "Pending";
-};
 
 export function Bookings() {
   const { customerPayments, customerQueue } = useOwner();
@@ -73,12 +50,22 @@ export function Bookings() {
   const rows = [...grouped.values()].map((p) => {
     const liveEntry =
       customerQueue?.entry?.id === p.queueId ? customerQueue.entry : null;
+    const displayStatus = liveEntry
+      ? liveEntry.status === "Cancelled" || liveEntry.status === "No Show"
+        ? "Cancelled"
+        : liveEntry.status === "Completed"
+          ? "Completed"
+          : "Upcoming"
+      : p.status === "Successful"
+        ? "Completed"
+        : p.status === "Cancelled" || p.status === "Refunded"
+          ? "Cancelled"
+          : p.status;
     return {
       ...p,
-      status: bookingDisplayStatus(
-        liveEntry?.status || p.queueStatus,
-        p.status,
-      ),
+      status: displayStatus === "Successful" && p.status === "Scheduled"
+        ? "Scheduled"
+        : displayStatus,
     };
   });
   const live = customerQueue
@@ -100,13 +87,7 @@ export function Bookings() {
           }),
           time: customerQueue.entry.scheduledTime || "",
           price: customerQueue.entry.paymentAmount,
-          status: bookingDisplayStatus(
-            customerQueue.entry.status,
-            customerQueue.entry.status === "Scheduled" ||
-              customerQueue.entry.status === "Prebooked"
-              ? "Scheduled"
-              : "Successful",
-          ),
+          status: "Upcoming",
         },
       ]
     : [];
@@ -122,8 +103,6 @@ export function Bookings() {
   const history = all.filter(
     (booking) => !["Upcoming", "Scheduled"].includes(booking.status),
   );
-  const upcomingPagination = usePagination(upcoming);
-  const historyPagination = usePagination(history);
   const renderBooking = (booking) => (
     <article key={booking.id} className="customer-booking-card">
       <div className="customer-booking-heading">
@@ -197,11 +176,8 @@ export function Bookings() {
                 <span>{upcoming.length}</span>
               </div>
               <div className="customer-booking-grid">
-                {upcomingPagination.pageItems.map(renderBooking)}
+                {upcoming.map(renderBooking)}
               </div>
-              {upcomingPagination.pagination && (
-                <Pagination {...upcomingPagination.pagination} />
-              )}
             </section>
           )}
           {history.length > 0 && (
@@ -214,11 +190,8 @@ export function Bookings() {
                 <span>{history.length}</span>
               </div>
               <div className="customer-booking-grid">
-                {historyPagination.pageItems.map(renderBooking)}
+                {history.map(renderBooking)}
               </div>
-              {historyPagination.pagination && (
-                <Pagination {...historyPagination.pagination} />
-              )}
             </section>
           )}
         </div>
@@ -229,7 +202,6 @@ export function Bookings() {
 export function Payments() {
   const { customerPayments } = useOwner();
   const [selected, setSelected] = useState(null);
-  const paymentPagination = usePagination(customerPayments);
   const total = customerPayments
     .filter((p) => p.status === "Successful")
     .reduce((n, p) => n + Number(p.amount || 0), 0);
@@ -258,7 +230,7 @@ export function Payments() {
         />
       ) : (
         <div className="customer-payment-list">
-          {paymentPagination.pageItems.map((p) => (
+          {customerPayments.map((p) => (
             <button
               key={p.id}
               type="button"
@@ -300,9 +272,6 @@ export function Payments() {
               </div>
             </button>
           ))}
-          {paymentPagination.pagination && (
-            <Pagination {...paymentPagination.pagination} />
-          )}
         </div>
       )}
 
@@ -476,7 +445,6 @@ export function Refunds() {
 }
 export const Notifications = () => {
   const { notifications, removeNotification } = useOwner();
-  const notificationPagination = usePagination(notifications);
   return (
     <div className="fade customer-records-page">
       <header className="customer-page-heading">
@@ -490,7 +458,7 @@ export const Notifications = () => {
         <Empty title="All caught up" text="No notifications." />
       ) : (
         <div className="customer-notification-list">
-          {notificationPagination.pageItems.map((n) => {
+          {notifications.map((n) => {
             const NotificationIcon =
               n.tone === "alert"
                 ? AlertCircle
@@ -524,9 +492,6 @@ export const Notifications = () => {
               </article>
             );
           })}
-          {notificationPagination.pagination && (
-            <Pagination {...notificationPagination.pagination} />
-          )}
         </div>
       )}
     </div>

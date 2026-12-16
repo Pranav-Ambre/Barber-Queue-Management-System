@@ -13,7 +13,7 @@ const fmt12 = (v) => {
 };
 import { Clock, MapPin, ExternalLink, AlertTriangle } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
-import { queueStatsFor } from "../../utils/ownerEta";
+import { activeOf, etaFor } from "../../utils/ownerEta";
 import { Badge, Rating, Empty } from "../../components/common/ui";
 import { useEffect, useState } from "react";
 import { distanceKm, getCurrentLocation } from "../../utils/location";
@@ -231,7 +231,8 @@ export default function ShopDetail() {
       <h2 className="shop-detail-content-title">Meet the barbers</h2>
       <div className="shop-detail-barbers">
         {bs.map((b) => {
-          const { count: queueCount, wait } = queueStatsFor(list, shop, b);
+          const q = activeOf(shop.queues?.[b.id] || []);
+          const wait = etaFor(list, shop.queues?.[b.id] || [], q.length);
           return (
             <div key={b.id} className="shop-detail-barber-card">
               <img
@@ -277,9 +278,9 @@ export default function ShopDetail() {
                   </p>
                   <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 mt-1">
                     <p className="font-serif text-2xl text-coffee">
-                      {queueCount}{" "}
+                      {q.length}{" "}
                       <span className="font-sans text-sm font-medium">
-                        customer{queueCount === 1 ? "" : "s"} in queue
+                        customer{q.length === 1 ? "" : "s"} in queue
                       </span>
                     </p>
                     <p className="font-serif text-2xl text-coffee">

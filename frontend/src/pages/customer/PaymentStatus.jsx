@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../services/api";
+import { subscribe } from "../../services/realtime";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { formatDateDisplay } from "../../utils/closedDays";
 
@@ -16,7 +17,8 @@ export default function PaymentStatus() {
 
   useEffect(() => {
     let stopped = false;
-    let timer;
+    let finished = false; // accepted, rejected or not found: nothing more to wait for
+    let timeoutTimer;
 
     const load = async () => {
       try {
@@ -26,33 +28,41 @@ export default function PaymentStatus() {
         setBooking(data);
         setError("");
 
+        // "Shop has not answered after 15 minutes" is a clock, not a server event, so a timer
+        // (not a request) flips the message when the time is up.
+        clearTimeout(timeoutTimer);
         const submittedAt = new Date(
           data.paymentSubmittedAt || data.createdAt || Date.now(),
         ).getTime();
-        setTimedOut(
-          data.status === "payment_submitted" &&
-            Date.now() - submittedAt >= TIMEOUT_MS,
-        );
+        const waiting = data.status === "payment_submitted";
+        const remaining = TIMEOUT_MS - (Date.now() - submittedAt);
+        setTimedOut(waiting && remaining <= 0);
+        if (waiting && remaining > 0)
+          timeoutTimer = setTimeout(() => setTimedOut(true), remaining);
 
         if (FINAL.includes(data.status)) {
+          finished = true;
           refreshBookings();
-          return;
         }
       } catch (e) {
         if (stopped) return;
         if (e.response?.status === 404) {
+          finished = true;
           setError("This booking could not be found.");
-          return;
         }
       }
-
-      timer = setTimeout(load, 4000);
     };
 
     load();
+    // Server-Sent Events replace the old 4-second polling: the server tells us when the shop
+    // accepts or declines, and when the connection (re)opens we check once in case we missed it.
+    const unsubscribe = subscribe(["bookings"], () => {
+      if (!finished) load();
+    });
     return () => {
       stopped = true;
-      clearTimeout(timer);
+      clearTimeout(timeoutTimer);
+      unsubscribe();
     };
   }, [bookingId]);
 

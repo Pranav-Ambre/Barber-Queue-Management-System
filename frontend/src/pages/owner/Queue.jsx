@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Users } from "lucide-react";
 import { useOwner } from "../../hooks/useOwnerStore";
 import { api } from "../../services/api";
+import { subscribe } from "../../services/realtime";
 import {
   PageHead,
   StatusBadge,
@@ -52,19 +53,24 @@ export default function Queue() {
   const [serviceEditBusy, setServiceEditBusy] = useState("");
   useEffect(() => {
     let cancelled = false;
-    const loadServiceEdits = () => api.get("/bookings/service-edits/pending", { toastOnError: false })
-      .then(({ data }) => {
-        if (!cancelled) {
-          setServiceEdits((data || []).filter((edit) => edit.shopId === shop?.id));
-          setServiceEditError("");
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) setServiceEditError(error.response?.data?.message || "Could not load service edit requests.");
-      });
+    let latest = 0; // only the newest read may update the screen
+    const loadServiceEdits = () => {
+      const mine = ++latest;
+      return api.get("/bookings/service-edits/pending", { toastOnError: false })
+        .then(({ data }) => {
+          if (!cancelled && mine === latest) {
+            setServiceEdits((data || []).filter((edit) => edit.shopId === shop?.id));
+            setServiceEditError("");
+          }
+        })
+        .catch((error) => {
+          if (!cancelled && mine === latest) setServiceEditError(error.response?.data?.message || "Could not load service edit requests.");
+        });
+    };
     loadServiceEdits();
-    const timer = setInterval(loadServiceEdits, 8000);
-    return () => { cancelled = true; clearInterval(timer); };
+    // Server-Sent Events replace the old 8-second polling: re-read when a customer asks for a change.
+    const unsubscribe = subscribe(["serviceEdits"], loadServiceEdits);
+    return () => { cancelled = true; unsubscribe(); };
   }, [shop?.id]);
   const resolveServiceEdit = async (edit, action) => {
     setServiceEditBusy(edit.id);

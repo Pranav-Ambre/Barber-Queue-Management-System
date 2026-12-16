@@ -38,9 +38,7 @@ import {
   Badge,
   Modal,
   Empty,
-  Pagination,
 } from "../../components/common/ui";
-import usePagination from "../../hooks/usePagination";
 import { notifyError, notifySuccess } from "../../utils/toast";
 import { ComposeDialog, OwnerEmailDialog, SuspendDialog } from "./AdminTools";
 
@@ -819,7 +817,6 @@ export function Customers() {
   const [rows] = useAdminList("/admin/customers");
   const [selected, setSelected] = useState(null);
   const [composeTo, setComposeTo] = useState(null);
-  const bookingPagination = usePagination(selected?.bookings || []);
   const bookings = shops.flatMap((shop) =>
     (shop.payments || []).map((payment) => ({
       ...payment,
@@ -896,7 +893,7 @@ export function Customers() {
           onClose={() => setSelected(null)}
         >
           <div className="admin-customer-bookings">
-            {bookingPagination.pageItems.map((p) => (
+            {selected.bookings.map((p) => (
               <article key={p.id} className="admin-customer-booking">
                 <div className="admin-customer-booking-heading">
                   <div>
@@ -913,9 +910,6 @@ export function Customers() {
               </article>
             ))}
           </div>
-          {bookingPagination.pagination && (
-            <Pagination {...bookingPagination.pagination} />
-          )}
         </Modal>
       )}
       {composeTo && (
@@ -999,7 +993,6 @@ function SimplePeople({ title, sub, rows, headers }) {
 
 export function Payments() {
   const [payments] = useAdminList("/admin/payments");
-  const paymentPagination = usePagination(payments || []);
   return (
     <div className="admin-payments-page">
       <PageHead title="Payments" sub="Latest booking payment transactions across the platform." />
@@ -1009,7 +1002,7 @@ export function Payments() {
         <Empty title="No payments yet" text="Payments will appear after a customer submits a booking payment." />
       ) : (
         <div className="admin-payment-list">
-          {paymentPagination.pageItems.map((p) => (
+          {payments.map((p) => (
             <article key={p.id} className="admin-payment-card">
               <span className="admin-payment-card-icon"><CreditCard size={18} /></span>
               <div className="admin-payment-card-main">
@@ -1031,9 +1024,6 @@ export function Payments() {
               </div>
             </article>
           ))}
-          {paymentPagination.pagination && (
-            <Pagination {...paymentPagination.pagination} />
-          )}
         </div>
       )}
     </div>
@@ -1232,8 +1222,6 @@ export function AdminNotifications() {
   const [composing, setComposing] = useState(false);
   const [text, setText] = useState("");
   const notifications = adminData?.notifications || [];
-  const messagePagination = usePagination(history || []);
-  const notificationPagination = usePagination(notifications);
 
   const send = () => {
     if (!text.trim()) return;
@@ -1264,7 +1252,7 @@ export function AdminNotifications() {
       {!history ? <Loading /> : !history.length ? (
         <Empty title="No messages sent" text="Messages you send will be listed here." />
       ) : (
-        messagePagination.pageItems.map((m) => (
+        history.map((m) => (
           <article key={m.id} className="py-4 border-b border-khaki">
             <div className="flex justify-between gap-3">
               <b>{m.subject}</b>
@@ -1274,16 +1262,13 @@ export function AdminNotifications() {
           </article>
         ))
       )}
-      {messagePagination.pagination && (
-        <Pagination {...messagePagination.pagination} />
-      )}
 
       <h2 className="text-xl mt-8 mb-3">Platform announcements</h2>
       {!notifications.length ? (
         <Empty title="No notifications" text="Platform notifications will appear here." />
       ) : (
         <div className="admin-notification-list">
-          {notificationPagination.pageItems.map((n) => (
+          {notifications.map((n) => (
             <article key={n.id} className="admin-notification-card">
               <span className="admin-notification-icon"><Bell size={18} /></span>
               <div className="admin-notification-copy">
@@ -1301,9 +1286,6 @@ export function AdminNotifications() {
               </button>
             </article>
           ))}
-          {notificationPagination.pagination && (
-            <Pagination {...notificationPagination.pagination} />
-          )}
         </div>
       )}
       {composing && <ComposeDialog onClose={() => setComposing(false)} onDone={reload} />}

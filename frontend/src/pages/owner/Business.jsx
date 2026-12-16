@@ -15,9 +15,7 @@ import {
   StatusBadge,
   Empty,
   Rating,
-  Pagination,
 } from "../../components/common/ui";
-import usePagination from "../../hooks/usePagination";
 import useConfirmDialog from "../../components/common/useConfirmDialog";
 import UpiSettings from "../../components/owner/UpiSettings";
 import { notifySuccess } from "../../utils/toast";
@@ -123,7 +121,6 @@ export function Payments() {
   const [f, setF] = useState("All");
   const { confirm, dialog: confirmationDialog } = useConfirmDialog();
   const rows = payments.filter((p) => f === "All" || p.status === f);
-  const paymentPagination = usePagination(rows);
   const successfulCount = payments.filter(
     (payment) => payment.status === "Successful",
   ).length;
@@ -212,7 +209,7 @@ export function Payments() {
                   "Status",
                 ]}
               />
-              {paymentPagination.pageItems.map((p) => (
+              {rows.map((p) => (
                 <Row
                   key={p.id}
                   className="payment-table-row"
@@ -248,9 +245,6 @@ export function Payments() {
               ))}
             </div>
           </div>
-        )}
-        {paymentPagination.pagination && (
-          <Pagination {...paymentPagination.pagination} />
         )}
       </section>
     </div>

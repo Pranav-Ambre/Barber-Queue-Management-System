@@ -3,7 +3,7 @@ import { ArrowUpRight, Clock3, MapPin, Search, Star, Ticket } from "lucide-react
 import ShopCard from "../../components/common/ShopCard";
 import LiveWait from "../../components/common/LiveWait";
 import { useOwner } from "../../hooks/useOwnerStore";
-import { activeOf, etaFor, queueStatsFor } from "../../utils/ownerEta";
+import { activeOf, etaFor } from "../../utils/ownerEta";
 import { fmtMin } from "../../utils/eta";
 const DONE = ["Cancelled", "Completed", "Skipped", "No Show"];
 export default function Home() {
@@ -24,7 +24,11 @@ export default function Home() {
         .map((b) => ({
           s,
           b,
-          wait: queueStatsFor(s.servicesList, s, b).wait,
+          wait: etaFor(
+            s.servicesList,
+            s.queues?.[b.id] || [],
+            activeOf(s.queues?.[b.id] || []).length,
+          ),
         })),
     )
     .sort((a, b) => a.wait - b.wait)
