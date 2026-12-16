@@ -35,8 +35,6 @@ export function createAccessToken(user, secret = process.env.JWT_SECRET) {
 
 export function validateAuthEnvironment(env = process.env) {
   if (env.ALLOW_DEV_OTP === "true" && env.NODE_ENV !== "development") {
-    throw new Error(
-      "ALLOW_DEV_OTP=true is only permitted when NODE_ENV=development.",
-    );
+    throw new Error("ALLOW_DEV_OTP=true is only permitted when NODE_ENV=development.");
   }
 }

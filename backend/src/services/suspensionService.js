@@ -9,9 +9,7 @@ import { TOPICS, notifyShop, notifyShopsChanged } from "./realtimeEvents.js";
 // puts their tickets on hold (or releases them), so every screen involved refreshes.
 const announceShopStateChange = (shopId) => {
   notifyShopsChanged();
-  notifyShop(shopId, [TOPICS.BOOKINGS, TOPICS.NOTIFICATIONS], {
-    customers: true,
-  });
+  notifyShop(shopId, [TOPICS.BOOKINGS, TOPICS.NOTIFICATIONS], { customers: true });
 };
 import { holdBookingsForClosure } from "./closureService.js";
 import { kickMailWorker, queueMail } from "./mailService.js";
@@ -38,29 +36,17 @@ const toSqlUtc = (date) => date.toISOString().slice(0, 19).replace("T", " ");
 async function notifyOwner(db, { ownerId, shopId, tone, subject, body }) {
   await db.query(
     "INSERT INTO notifications (id, user_id, shop_id, tone, text) VALUES (?,?,?,?,?)",
-    [
-      crypto.randomUUID(),
-      ownerId,
-      shopId,
-      tone,
-      `${subject}: ${body}`.slice(0, 1000),
-    ],
+    [crypto.randomUUID(), ownerId, shopId, tone, `${subject}: ${body}`.slice(0, 1000)],
   );
 }
 
 export async function suspendShop({ shopId, mode, reason, admin }) {
   const rule = SUSPENSION_MODES[mode];
   if (!rule)
-    throw AppError.badRequest(
-      "Choose 5 days, 10 days or permanent suspension.",
-      "INVALID_SUSPENSION_MODE",
-    );
+    throw AppError.badRequest("Choose 5 days, 10 days or permanent suspension.", "INVALID_SUSPENSION_MODE");
   const cleanReason = String(reason || "").trim();
   if (cleanReason.length < 5)
-    throw AppError.badRequest(
-      "Give a reason of at least 5 characters.",
-      "REASON_REQUIRED",
-    );
+    throw AppError.badRequest("Give a reason of at least 5 characters.", "REASON_REQUIRED");
 
   const connection = await pool.getConnection();
   try {
@@ -73,20 +59,12 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
     const shop = shops[0];
     if (!shop) throw AppError.notFound("Shop not found.", "SHOP_NOT_FOUND");
     if (shop.status === "suspended")
-      throw AppError.conflict(
-        "This shop is already suspended.",
-        "ALREADY_SUSPENDED",
-      );
+      throw AppError.conflict("This shop is already suspended.", "ALREADY_SUSPENDED");
     if (shop.status !== "approved")
-      throw AppError.conflict(
-        "Only an approved shop can be suspended.",
-        "SHOP_NOT_APPROVED",
-      );
+      throw AppError.conflict("Only an approved shop can be suspended.", "SHOP_NOT_APPROVED");
 
     const now = new Date();
-    const until = rule.days
-      ? new Date(now.getTime() + rule.days * DAY_MS)
-      : null;
+    const until = rule.days ? new Date(now.getTime() + rule.days * DAY_MS) : null;
     await connection.query(
       "UPDATE shops SET status='suspended', active=0, suspended_until=?, suspension_reason=? WHERE id=?",
       [until ? toSqlUtc(until) : null, cleanReason.slice(0, 255), shopId],
@@ -96,14 +74,7 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
     await connection.query(
       `INSERT INTO emergency_closures (id, shop_id, closure_type, start_at, end_at, reason, status, created_by, source)
        VALUES (?, ?, 'days', ?, ?, ?, 'active', ?, 'admin')`,
-      [
-        closureId,
-        shopId,
-        toSqlUtc(now),
-        until ? toSqlUtc(until) : null,
-        cleanReason.slice(0, 255),
-        admin.sub,
-      ],
+      [closureId, shopId, toSqlUtc(now), until ? toSqlUtc(until) : null, cleanReason.slice(0, 255), admin.sub],
     );
     const held = await holdBookingsForClosure(connection, {
       shopId,
@@ -123,20 +94,10 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
       : "until an administrator lifts the suspension";
     const subject = `Your shop ${shop.name} has been suspended`;
     const body = `Your shop has been suspended ${lengthText}. Reason: ${cleanReason}`;
-    await notifyOwner(connection, {
-      ownerId: shop.owner_id,
-      shopId,
-      tone: "alert",
-      subject,
-      body,
-    });
+    await notifyOwner(connection, { ownerId: shop.owner_id, shopId, tone: "alert", subject, body });
     await queueMail(connection, {
       to: shop.owner_email,
-      ...adminMessageTemplate({
-        recipientName: shop.owner_name,
-        subject,
-        body,
-      }),
+      ...adminMessageTemplate({ recipientName: shop.owner_name, subject, body }),
     });
     await writeAuditLog(connection, {
       actorId: admin.sub,
@@ -144,22 +105,12 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
       action: "shop_suspended",
       entityType: "shop",
       entityId: shopId,
-      metadata: {
-        mode,
-        until: until?.toISOString() || null,
-        reason: cleanReason,
-        bookingsOnHold: held.count,
-      },
+      metadata: { mode, until: until?.toISOString() || null, reason: cleanReason, bookingsOnHold: held.count },
     });
     await connection.commit();
     kickMailWorker();
     announceShopStateChange(shopId);
-    return {
-      status: "suspended",
-      until: until?.toISOString() || null,
-      permanent: !until,
-      bookingsOnHold: held.count,
-    };
+    return { status: "suspended", until: until?.toISOString() || null, permanent: !until, bookingsOnHold: held.count };
   } catch (error) {
     await connection.rollback().catch(() => {});
     throw error;
@@ -172,11 +123,7 @@ export async function suspendShop({ shopId, mode, reason, admin }) {
  * Lifts a suspension. `admin` is the acting admin, or null when a temporary
  * suspension runs out by itself (permanent ones are never lifted automatically).
  */
-export async function unsuspendShop({
-  shopId,
-  admin = null,
-  automatic = false,
-}) {
+export async function unsuspendShop({ shopId, admin = null, automatic = false }) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -190,10 +137,7 @@ export async function unsuspendShop({
     if (shop.status !== "suspended")
       throw AppError.conflict("This shop is not suspended.", "NOT_SUSPENDED");
     if (automatic && !shop.suspended_until)
-      throw AppError.conflict(
-        "A permanent suspension can only be lifted by an admin.",
-        "PERMANENT_SUSPENSION",
-      );
+      throw AppError.conflict("A permanent suspension can only be lifted by an admin.", "PERMANENT_SUSPENSION");
 
     await connection.query(
       "UPDATE shops SET status='approved', active=1, suspended_until=NULL, suspension_reason=NULL WHERE id=?",
@@ -207,20 +151,10 @@ export async function unsuspendShop({
     const body = automatic
       ? "The temporary suspension has ended and your shop is visible to customers again."
       : "An administrator has lifted the suspension. Your shop is visible to customers again.";
-    await notifyOwner(connection, {
-      ownerId: shop.owner_id,
-      shopId,
-      tone: "ok",
-      subject,
-      body,
-    });
+    await notifyOwner(connection, { ownerId: shop.owner_id, shopId, tone: "ok", subject, body });
     await queueMail(connection, {
       to: shop.owner_email,
-      ...adminMessageTemplate({
-        recipientName: shop.owner_name,
-        subject,
-        body,
-      }),
+      ...adminMessageTemplate({ recipientName: shop.owner_name, subject, body }),
     });
     await writeAuditLog(connection, {
       actorId: admin?.sub || null,
@@ -253,8 +187,7 @@ export async function liftExpiredSuspensions() {
       await unsuspendShop({ shopId: shop.id, automatic: true });
       lifted += 1;
     } catch (error) {
-      if (!["NOT_SUSPENDED", "PERMANENT_SUSPENSION"].includes(error.code))
-        throw error;
+      if (!["NOT_SUSPENDED", "PERMANENT_SUSPENSION"].includes(error.code)) throw error;
     }
   }
   return lifted;

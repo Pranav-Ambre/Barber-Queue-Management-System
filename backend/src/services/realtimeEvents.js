@@ -20,10 +20,7 @@ const ownerCache = new Map(); // shopId -> { ownerId, at }
 async function ownerIdOfShop(shopId) {
   const hit = ownerCache.get(shopId);
   if (hit && Date.now() - hit.at < OWNER_TTL_MS) return hit.ownerId;
-  const [rows] = await pool.query(
-    "SELECT owner_id FROM shops WHERE id=? LIMIT 1",
-    [shopId],
-  );
+  const [rows] = await pool.query("SELECT owner_id FROM shops WHERE id=? LIMIT 1", [shopId]);
   const ownerId = rows[0]?.owner_id || null;
   if (ownerId) ownerCache.set(shopId, { ownerId, at: Date.now() });
   return ownerId;
@@ -45,14 +42,15 @@ async function liveCustomerIds(shopId) {
 const safely = (label, fn) =>
   Promise.resolve()
     .then(fn)
-    .catch((error) =>
-      logger.warn({ err: error, label }, "Could not publish realtime event"),
-    );
+    .catch((error) => logger.warn({ err: error, label }, "Could not publish realtime event"));
 
 /** Tell specific users (customers, owners, admins) their data changed. */
 export function notifyUsers(userIds, topics) {
   return safely("notifyUsers", () =>
-    publish([...new Set(userIds.filter(Boolean))].map(userKey), topics),
+    publish(
+      [...new Set(userIds.filter(Boolean))].map(userKey),
+      topics,
+    ),
   );
 }
 
@@ -106,9 +104,7 @@ export function notifyServiceEdit(editId, topics, options) {
 /** The public shop list changed: drop the server cache and tell every signed-in customer. */
 export function notifyShopsChanged() {
   invalidateShopList();
-  return safely("notifyShopsChanged", () =>
-    publish([CUSTOMERS_KEY], [TOPICS.SHOPS]),
-  );
+  return safely("notifyShopsChanged", () => publish([CUSTOMERS_KEY], [TOPICS.SHOPS]));
 }
 
 export { TOPICS };

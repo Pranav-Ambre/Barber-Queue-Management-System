@@ -54,12 +54,16 @@ export function issueTicket(req, res) {
 async function streamKeys(claims) {
   const keys = [];
   if (claims.role === "customer") keys.push(userKey(claims.sub), CUSTOMERS_KEY);
-  else if (claims.role === "owner" || claims.role === "admin") keys.push(userKey(claims.sub));
+  else if (claims.role === "owner" || claims.role === "admin")
+    keys.push(userKey(claims.sub));
   else if (claims.role === "shop") keys.push(shopKey(claims.sub));
   else if (claims.role === "co_owner") {
     let shopId = claims.shopId;
     if (!shopId) {
-      const [rows] = await pool.query("SELECT shop_id FROM shop_co_owners WHERE id=? LIMIT 1", [claims.sub]);
+      const [rows] = await pool.query(
+        "SELECT shop_id FROM shop_co_owners WHERE id=? LIMIT 1",
+        [claims.sub],
+      );
       shopId = rows[0]?.shop_id;
     }
     if (shopId) keys.push(shopKey(shopId));

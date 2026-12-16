@@ -15,10 +15,7 @@ import crypto from "node:crypto";
  *    version get a 304 without the body being serialised again.
  */
 
-const TTL_MS = Math.max(
-  1000,
-  Number(process.env.SHOP_LIST_CACHE_TTL_MS || 30_000),
-);
+const TTL_MS = Math.max(1000, Number(process.env.SHOP_LIST_CACHE_TTL_MS || 30_000));
 
 let version = 0; // bumped on every invalidation
 let entry = null; // { body, etag, builtAt, version }
@@ -31,8 +28,7 @@ export function invalidateShopList() {
 
 export async function getShopList(build) {
   const now = Date.now();
-  if (entry && entry.version === version && now - entry.builtAt < TTL_MS)
-    return entry;
+  if (entry && entry.version === version && now - entry.builtAt < TTL_MS) return entry;
 
   // Only join a build that started after the latest invalidation, otherwise it may hold stale rows.
   if (inflight && inflight.version === version) return inflight.promise;
