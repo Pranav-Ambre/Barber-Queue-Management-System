@@ -3,7 +3,6 @@ import { localDateKey, minutesUntilAppointment } from "../utils/time.js";
 import { QUEUE_ERRORS, validateQueueCapacity } from "./queueCapacityService.js";
 import { recordBookingTransition } from "./bookingStateMachine.js";
 import { reconcileQueueTurn } from "./queueTurnService.js";
-import { invalidateQueueCache } from "./redisCache.js";
 
 /**
  * Core business logic for accepting a booking into the queue.
@@ -168,13 +167,6 @@ export async function executeBookingAcceptance(
     const result = await accept(connection, booking, overrideToken, actor);
     await connection.commit();
     transactionStarted = false;
-    if (result.accepted) {
-      const date =
-        booking.bookingDate instanceof Date
-          ? localDateKey(booking.bookingDate)
-          : String(booking.bookingDate || "").slice(0, 10);
-      await invalidateQueueCache(booking.shopId, booking.barberId, date);
-    }
     return result;
   } catch (error) {
     if (transactionStarted) await connection.rollback().catch(() => {});

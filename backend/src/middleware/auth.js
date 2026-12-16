@@ -1,10 +1,46 @@
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
-import {
-  authStateKey,
-  cacheGet,
-  cacheSet,
-} from "../services/redisCache.js";
+
+/**
+ * True when the account behind a verified JWT is still allowed to use the API
+ * (user active / shop approved / co-owner active). Shared by the normal bearer
+ * middleware and the SSE stream so both apply exactly the same rule.
+ */
+export async function isClaimsActive(claims) {
+  if (["customer", "owner", "admin"].includes(claims.role)) {
+    const [rows] = await pool.query(
+      "SELECT id,role,status FROM users WHERE id=? LIMIT 1",
+      [claims.sub],
+    );
+    return (
+      rows.length > 0 &&
+      rows[0].role === claims.role &&
+      rows[0].status === "active"
+    );
+  }
+  if (claims.role === "shop") {
+    const [rows] = await pool.query(
+      "SELECT status,active FROM shops WHERE id=? LIMIT 1",
+      [claims.sub],
+    );
+    return rows.length > 0 && rows[0].status === "approved" && Boolean(rows[0].active);
+  }
+  if (claims.role === "co_owner") {
+    const [rows] = await pool.query(
+      `SELECT c.status AS co_status,s.status AS shop_status,s.active AS shop_active
+       FROM shop_co_owners c JOIN shops s ON s.id=c.shop_id
+       WHERE c.id=? LIMIT 1`,
+      [claims.sub],
+    );
+    return (
+      rows.length > 0 &&
+      rows[0].co_status === "active" &&
+      rows[0].shop_status === "approved" &&
+      Boolean(rows[0].shop_active)
+    );
+  }
+  return false;
+}
 
 export async function auth(req, res, next) {
   let claims;
@@ -17,43 +53,8 @@ export async function auth(req, res, next) {
   }
 
   try {
-    let active = false;
-    const key = authStateKey(claims.role, claims.sub);
-    const cached = await cacheGet(key);
-    if (cached?.active === true) {
-      active = true;
-    } else if (["customer", "owner", "admin"].includes(claims.role)) {
-      const [rows] = await pool.query(
-        "SELECT id,role,status FROM users WHERE id=? LIMIT 1",
-        [claims.sub],
-      );
-      active =
-        rows.length > 0 &&
-        rows[0].role === claims.role &&
-        rows[0].status === "active";
-    } else if (claims.role === "shop") {
-      const [rows] = await pool.query(
-        "SELECT status,active FROM shops WHERE id=? LIMIT 1",
-        [claims.sub],
-      );
-      active = rows.length > 0 && rows[0].status === "approved" && Boolean(rows[0].active);
-    } else if (claims.role === "co_owner") {
-      const [rows] = await pool.query(
-        `SELECT c.status AS co_status,s.status AS shop_status,s.active AS shop_active
-         FROM shop_co_owners c JOIN shops s ON s.id=c.shop_id
-         WHERE c.id=? LIMIT 1`,
-        [claims.sub],
-      );
-      active =
-        rows.length > 0 &&
-        rows[0].co_status === "active" &&
-        rows[0].shop_status === "approved" &&
-        Boolean(rows[0].shop_active);
-    }
-
-    if (!active)
+    if (!(await isClaimsActive(claims)))
       return res.status(401).json({ message: "Authentication required." });
-    await cacheSet(key, { active: true }, 45);
     req.user = claims;
     next();
   } catch (error) {

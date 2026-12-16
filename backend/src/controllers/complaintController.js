@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { pool } from "../config/db.js";
 import { AppError } from "../utils/AppError.js";
+import { TOPICS, notifyUsers } from "../services/realtimeEvents.js";
 
 const complaintSelect = `SELECT c.id, c.customer_id, c.shop_id, c.issue, s.name AS shop_name,
   c.target_type, c.target_barber_id, b.name AS target_barber_name,
@@ -89,7 +90,7 @@ function ownerScope(req) {
 
 export async function listOwnerComplaints(req, res) {
   const scope = ownerScope(req);
-  const [rows] = await pool.query(`${complaintSelect} WHERE ${scope.sql} ORDER BY c.created_at DESC`, scope.params);
+  const [rows] = await pool.query(`${complaintSelect} WHERE c.target_type='staff' AND ${scope.sql} ORDER BY c.created_at DESC`, scope.params);
   res.json(rows.map(mapComplaint));
 }
 
@@ -140,6 +141,9 @@ async function updateStatus(req, res, resolver) {
       }
     }
     await connection.commit();
+    // Real-time (SSE): the customer gets an in-app "complaint resolved" notification.
+    if (changed && nextStatus === "resolved")
+      notifyUsers([complaint.customer_id], [TOPICS.NOTIFICATIONS]);
     res.json({ status: mapComplaint({ ...complaint, status: nextStatus }).status, changed });
   } catch (error) {
     await connection.rollback().catch(() => {});

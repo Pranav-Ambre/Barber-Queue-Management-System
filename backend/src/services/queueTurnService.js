@@ -12,23 +12,23 @@ export async function reconcileQueueTurn(
     `SELECT id,status,queue_status
      FROM payment_bookings
      WHERE shop_id=? AND barber_id=? AND status='accepted' AND deleted_at IS NULL
-       AND COALESCE(queue_status,'Waiting') IN ('Waiting','Your Turn','In Service')
+       AND queue_status IN ('Waiting','Your Turn','In Service')
      ORDER BY COALESCE(skipped_at,accepted_at), accepted_at, id
      FOR UPDATE`,
     [shopId, barberId],
   );
-  const statusOf = (row) => row.queue_status ?? "Waiting";
-  const hasInService = rows.some((row) => statusOf(row) === "In Service");
+
+  const hasInService = rows.some((row) => row.queue_status === "In Service");
   const firstWaiting = hasInService
     ? null
-    : rows.find((row) => ["Waiting", "Your Turn"].includes(statusOf(row)));
+    : rows.find((row) => ["Waiting", "Your Turn"].includes(row.queue_status));
 
+  let changed = 0;
   for (const row of rows) {
-    const currentStatus = statusOf(row);
-    if (currentStatus === "In Service") continue;
+    if (row.queue_status === "In Service") continue;
     const nextStatus =
       !hasInService && row.id === firstWaiting?.id ? "Your Turn" : "Waiting";
-    if (currentStatus === nextStatus) continue;
+    if (row.queue_status === nextStatus) continue;
 
     await recordBookingTransition(connection, {
       bookingId: row.id,
@@ -42,5 +42,7 @@ export async function reconcileQueueTurn(
       "UPDATE payment_bookings SET queue_status=? WHERE id=? AND status='accepted'",
       [nextStatus, row.id],
     );
+    changed += 1;
   }
+  return changed; // how many tickets moved (callers use it to decide whether to notify clients)
 }

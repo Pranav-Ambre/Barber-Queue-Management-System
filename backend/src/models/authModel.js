@@ -18,11 +18,6 @@ import {
   isStrongPassword,
   PATTERNS,
 } from "../utils/validators.js";
-import {
-  cacheDelete,
-  redisCommand,
-  redisKey,
-} from "../services/redisCache.js";
 
 const cleanEmail = (email) =>
   String(email || "")
@@ -30,9 +25,6 @@ const cleanEmail = (email) =>
     .toLowerCase();
 const EMAIL_REGEX = PATTERNS.EMAIL;
 const otp = () => String(crypto.randomInt(100000, 1000000));
-const otpPurpose = (intent) => intent === "forgot" ? "reset" : "signin";
-const otpKey = (purpose, email) => `otp:${purpose}:${email}`;
-const otpTriesKey = (email) => `otp:tries:${email}`;
 
 export async function cleanupExpiredOtpCodes(query = pool.query.bind(pool)) {
   const [result] = await query(
@@ -56,30 +48,33 @@ export async function requestOtp({
     throw new Error("Enter a valid name (2 to 60 alphabetic characters).");
   }
 
-  if (!["customer", "owner", "admin"].includes(role)) {
+    if (!["customer", "owner", "admin"].includes(role)) {
     throw new Error("Invalid account role.");
   }
 
-  if (!["signin", "create", "forgot"].includes(intent)) {
-    throw new Error("Invalid authentication request.");
-  }
+    if (!["signin", "create", "forgot"].includes(intent)) {
+      throw new Error("Invalid authentication request.");
+    }
 
-  if (intent === "create") {
-    if (role !== "admin" && !name?.trim())
-      throw new Error("Name is required when creating an account.");
-    if (role !== "admin" && !isStrongPassword(password)) {
+    if (intent === "create") {
+      if (role !== "admin" && !name?.trim())
+        throw new Error("Name is required when creating an account.");
+      if (
+        role !== "admin" &&
+        !isStrongPassword(password)
+      ) {
+        throw new Error(
+          "Password must be 12-128 characters and include uppercase, lowercase, a number and a symbol.",
+        );
+      }
+    }
+
+    const useDevCode = isDevOtpEnabled();
+    if (!emailConfigured && !useDevCode) {
       throw new Error(
-        "Password must be 12-128 characters and include uppercase, lowercase, a number and a symbol.",
+        "Email service is not configured on the server. Set EMAIL_HOST, EMAIL_USER and EMAIL_APP_PASSWORD.",
       );
     }
-  }
-
-  const useDevCode = isDevOtpEnabled();
-  if (!emailConfigured && !useDevCode) {
-    throw new Error(
-      "Email service is not configured on the server. Set EMAIL_HOST, EMAIL_USER and EMAIL_APP_PASSWORD.",
-    );
-  }
 
   if (role === "admin" && clean !== cleanEmail(process.env.ADMIN_EMAIL)) {
     return { ok: true };
@@ -107,11 +102,8 @@ export async function requestOtp({
   }
 
   const code = otp();
-  const expires = new Date(Date.now() + 300_000);
-  const codeHash = tagOtpHash(
-    await bcrypt.hash(code, 10),
-    useDevCode,
-    otpPurpose(intent),
+  const expires = new Date(
+    Date.now() + Number(process.env.OTP_TTL_MINUTES || 5) * 60000,
   );
 
   await pool.query("DELETE FROM otp_codes WHERE email=?", [clean]);
@@ -120,18 +112,10 @@ export async function requestOtp({
     [
       clean,
       role,
-      codeHash,
+      tagOtpHash(await bcrypt.hash(code, 10), useDevCode, intent === "forgot" ? "reset" : "signin"),
       expires,
     ],
   );
-  await redisCommand("OTP cache write", (redis) =>
-    redis.set(
-      redisKey(otpKey(otpPurpose(intent), clean)),
-      JSON.stringify({ role, codeHash }),
-      { EX: 300 },
-    ),
-  );
-  await cacheDelete(otpTriesKey(clean));
 
   if (useDevCode) {
     console.log(`[AUTH DEV] OTP for ${clean} (${role}): ${code}`);
@@ -145,29 +129,15 @@ export async function requestOtp({
 }
 
 async function findValidOtp(clean, role, code, purpose = "signin") {
-  const attempts = await redisCommand("OTP attempt lookup", async (redis) =>
-    Number((await redis.get(redisKey(otpTriesKey(clean)))) || 0),
+  const [rows] = await pool.query(
+    "SELECT * FROM otp_codes WHERE email=? AND role=? ORDER BY id DESC LIMIT 1",
+    [clean, role],
   );
-  if (attempts !== null && attempts >= 5)
+  if (!rows.length) throw new Error("Invalid or expired verification code.");
+
+  const item = rows[0];
+  if (new Date(item.expires_at).getTime() < Date.now()) {
     throw new Error("Invalid or expired verification code.");
-
-  const purposeKey = otpKey(purpose, clean);
-  let cached = await redisCommand("OTP lookup", async (redis) => {
-    const raw = await redis.get(redisKey(purposeKey));
-    return raw ? JSON.parse(raw) : null;
-  });
-  let item = cached?.role === role ? { code_hash: cached.codeHash } : null;
-
-  if (!item) {
-    const [rows] = await pool.query(
-      "SELECT * FROM otp_codes WHERE email=? AND role=? ORDER BY id DESC LIMIT 1",
-      [clean, role],
-    );
-    if (!rows.length) throw new Error("Invalid or expired verification code.");
-    item = rows[0];
-    if (new Date(item.expires_at).getTime() < Date.now()) {
-      throw new Error("Invalid or expired verification code.");
-    }
   }
 
   if (!canVerifyOtpHash(item.code_hash)) {
@@ -178,12 +148,6 @@ async function findValidOtp(clean, role, code, purpose = "signin") {
   }
   const codeHash = unwrapOtpHash(item.code_hash);
   if (!(await bcrypt.compare(String(code), codeHash))) {
-    await redisCommand("OTP attempt increment", async (redis) => {
-      const tries = redisKey(otpTriesKey(clean));
-      const count = await redis.incr(tries);
-      if (count === 1) await redis.expire(tries, 300);
-      return count;
-    });
     throw new Error("Invalid or expired verification code.");
   }
   return item;
@@ -202,12 +166,7 @@ export async function verifyOtp({
   if (!isValidEmail(clean) || !isValidOtp(code))
     throw new Error("Invalid or expired verification code.");
 
-  await findValidOtp(
-    clean,
-    role,
-    code,
-    otpPurpose(intent),
-  );
+  await findValidOtp(clean, role, code, intent === "forgot" ? "reset" : "signin");
 
   let [users] = await pool.query(
     "SELECT id,name,email,role,status,password_hash FROM users WHERE email=? LIMIT 1",
@@ -227,7 +186,6 @@ export async function verifyOtp({
   }
 
   await pool.query("DELETE FROM otp_codes WHERE email=?", [clean]);
-  await cacheDelete(otpKey("signin", clean), otpTriesKey(clean));
 
   if (!users.length) {
     if (role === "admin") {
@@ -322,7 +280,6 @@ export async function resetPassword({ email, role, code, password }) {
   if (!result.affectedRows)
     throw new Error("Unable to reset password. Check the code and try again.");
   await pool.query("DELETE FROM otp_codes WHERE email=?", [clean]);
-  await cacheDelete(otpKey("reset", clean), otpTriesKey(clean));
   return { ok: true };
 }
 

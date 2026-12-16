@@ -1,15 +1,9 @@
 import { pool } from "../config/db.js";
 import { recordBookingTransition } from "./bookingStateMachine.js";
-import {
-  scheduledQueueDate,
-  minutesUntilAppointment,
-} from "../utils/time.js";
+import { scheduledQueueDate, minutesUntilAppointment } from "../utils/time.js";
 import { hasQueueCapacity } from "./queueCapacityService.js";
 import { reconcileQueueTurn } from "./queueTurnService.js";
-import {
-  invalidateQueueCache,
-  withWorkerLeaderLock,
-} from "./redisCache.js";
+import { TOPICS, notifyShop } from "./realtimeEvents.js";
 
 const ACTIVE_QUEUE_STATUSES = ["Waiting", "Your Turn", "In Service"];
 const EXCLUDED_STATUSES = [
@@ -76,7 +70,7 @@ async function processBarber(connection, barberId, bookingDate, now) {
     "SELECT id,shop_id,queue_limit FROM barbers WHERE id=? FOR UPDATE",
     [barberId],
   );
-  if (!barbers.length) return 0;
+  if (!barbers.length) return { inserted: 0, changed: 0, shopId: null };
 
   const barber = barbers[0];
   const [bookings] = await connection.query(
@@ -124,11 +118,15 @@ async function processBarber(connection, barberId, bookingDate, now) {
     }
   }
 
-  await reconcileQueueTurn(connection, {
+  const reconciled = await reconcileQueueTurn(connection, {
     shopId: barber.shop_id,
     barberId,
   });
-  return inserted;
+  return {
+    inserted,
+    changed: inserted + (reconciled || 0),
+    shopId: barber.shop_id,
+  };
 }
 
 export async function recalculateScheduledBookings({
@@ -153,23 +151,22 @@ export async function recalculateScheduledBookings({
   }
 
   const [rows] = await pool.query(
-    `SELECT DISTINCT b.shop_id,b.barber_id
+    `SELECT DISTINCT b.barber_id
      FROM payment_bookings b
      WHERE ${filters.join(" AND ")}`,
     params,
   );
   let inserted = 0;
+  const changedShops = new Set();
 
   for (const row of rows) {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      const changed = await processBarber(connection, row.barber_id, date, now);
-      inserted += changed;
+      const result = await processBarber(connection, row.barber_id, date, now);
       await connection.commit();
-      if (changed) {
-        await invalidateQueueCache(row.shop_id, row.barber_id, date);
-      }
+      inserted += result.inserted;
+      if (result.changed && result.shopId) changedShops.add(result.shopId);
     } catch (error) {
       await connection.rollback().catch(() => {});
       throw error;
@@ -177,6 +174,10 @@ export async function recalculateScheduledBookings({
       connection.release();
     }
   }
+
+  // Real-time (SSE): a scheduled customer just joined the queue (or the turn moved), after the commit.
+  for (const shopId of changedShops)
+    notifyShop(shopId, [TOPICS.BOOKINGS], { customers: true });
 
   return inserted;
 }
@@ -199,7 +200,7 @@ export function startScheduledQueueWorker({
     if (running) return;
     running = true;
     try {
-      await withWorkerLeaderLock("scheduled-queue", recalculateScheduledBookings);
+      await recalculateScheduledBookings();
     } catch (error) {
       console.error("[scheduled-queue] worker failed:", error.message);
     } finally {

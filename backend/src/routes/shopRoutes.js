@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { auth, requirePermission, requireRole } from "../middleware/auth.js";
+import { emitAfter } from "../middleware/realtime.js";
+import { TOPICS, notifyShop, notifyShopsChanged } from "../services/realtimeEvents.js";
 import {
   listApproved,
-  getPublicQueueSummary,
-  getApprovedShop,
   listMine,
   createShop,
   updateShop,
@@ -27,6 +27,19 @@ import {
 } from "../controllers/shopController.js";
 
 const router = Router();
+
+// Real-time (SSE) + cache: any successful write under /api/shops (profile, hours, closures, services,
+// barbers, approval status ...) can change what customers see, so the cached public shop list is dropped,
+// customers are told to refresh it, and the shop's own staff and live customers refresh their queue.
+router.use((req, res, next) => {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  return emitAfter(async (request) => {
+    const shopId = request.originalUrl.split("?")[0].split("/")[3]; // /api/shops/<id>/...
+    await notifyShopsChanged();
+    if (shopId && shopId !== "mine")
+      await notifyShop(shopId, [TOPICS.BOOKINGS, TOPICS.NOTIFICATIONS], { customers: true });
+  })(req, res, next);
+});
 const shopUpdatePermissions = (req) => {
   const permissions = [];
   if (
@@ -43,7 +56,6 @@ const shopUpdatePermissions = (req) => {
 };
 
 router.get("/", listApproved);
-router.get("/queue-summary", getPublicQueueSummary);
 
 router.get("/:id/service-availability", listPublicServiceUnavailability);
 
@@ -146,7 +158,5 @@ router.patch("/:id/resubmit", auth, requireRole("owner"), resubmit);
 router.delete("/:id", auth, requireRole("owner"), deleteShop);
 
 router.get("/admin/all", auth, requireRole("admin"), listAdmin);
-
-router.get("/:id", getApprovedShop);
 
 export default router;

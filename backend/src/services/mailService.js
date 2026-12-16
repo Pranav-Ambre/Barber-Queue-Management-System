@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import { pool } from "../config/db.js";
 import { deliverMail, emailConfigured } from "../config/mail.js";
 import { logger } from "../utils/logger.js";
-import { withWorkerLeaderLock } from "./redisCache.js";
 
 /**
  * Asynchronous mail, without Redis.
@@ -88,7 +87,7 @@ async function tick() {
   if (running || !emailConfigured) return;
   running = true;
   try {
-    await withWorkerLeaderLock("mail", processMailBatch);
+    await processMailBatch();
   } catch (error) {
     logger.error({ err: error }, "Mail worker batch failed");
   } finally {

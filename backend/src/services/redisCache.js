@@ -18,7 +18,9 @@ export function getRedisClient() {
       socket: {
         connectTimeout: 500,
         reconnectStrategy: (retries) =>
-          retries < 3 ? Math.min((retries + 1) * 250, 750) : new Error("Redis reconnect limit reached"),
+          retries < 3
+            ? Math.min((retries + 1) * 250, 750)
+            : new Error("Redis reconnect limit reached"),
       },
     });
     client.on("error", (error) => {
@@ -61,7 +63,10 @@ const fullKey = (key) => `${prefix()}${key}`;
 
 function jitteredTtl(seconds) {
   const spread = Math.max(1, Math.round(seconds * 0.1));
-  return Math.max(1, seconds + Math.floor(Math.random() * (spread * 2 + 1)) - spread);
+  return Math.max(
+    1,
+    seconds + Math.floor(Math.random() * (spread * 2 + 1)) - spread,
+  );
 }
 
 export async function cacheGet(key) {
@@ -156,7 +161,10 @@ export async function invalidateQueueCache(shopId, barberId, date) {
   if (!shopId || !barberId || !date) {
     return cacheDelete(shopQueueSummaryKey());
   }
-  return cacheDelete(queueSnapshotKey(shopId, barberId, date), shopQueueSummaryKey());
+  return cacheDelete(
+    queueSnapshotKey(shopId, barberId, date),
+    shopQueueSummaryKey(),
+  );
 }
 
 export async function invalidateShopQueueCache(shopId) {
