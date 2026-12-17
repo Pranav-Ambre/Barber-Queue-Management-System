@@ -477,20 +477,12 @@ $env:JWT_SECRET="any-test-secret"; npm test   # PowerShell
  
 ---
  
-## 18. Team
- 
-| # | Name |
-|---|---|
-| 1 | Nihal Rahangdale |
-| 2 | Durgaprasad Girepunje |
-| 3 | Pranusha Birhade |
-| 4 | Aditi Avhad |
- 
+
 For the full requirements, roles and system boundaries, see the [Software Requirements Specification](docs/SRS.md).
  
 ---
  
-## 19. License
+## 18. License
  
 Educational project. All rights reserved by the authors unless a `LICENSE` file states otherwise.
  
