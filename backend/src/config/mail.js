@@ -1,4 +1,3 @@
-import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 
 import {
@@ -10,60 +9,57 @@ import {
 
 dotenv.config();
 
-// SMTP configuration
-const emailUser = process.env.EMAIL_USER?.trim();
-const emailPassword = process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, "");
-const emailHost = process.env.EMAIL_HOST?.trim();
-const emailPort = Number(process.env.EMAIL_PORT || 465);
+const BREVO_API_URL = "https://api.brevo.com/v3";
+
+const apiKey = process.env.BREVO_API_KEY?.trim();
+const senderName = process.env.EMAIL_FROM_NAME?.trim();
+const senderEmail = process.env.EMAIL_FROM_EMAIL?.trim();
 
 const configured = Boolean(
-  emailHost &&
-    emailUser &&
-    emailPassword &&
-    !emailUser.includes("your-gmail") &&
-    !emailPassword.includes("your-16-character") &&
-    Number.isInteger(emailPort) &&
-    emailPort > 0
+  apiKey &&
+  senderName &&
+  senderEmail &&
+  !apiKey.includes("your_brevo_api_key") &&
+  senderEmail.includes("@"),
 );
-
-// SMTP transport
-const transport = configured
-  ? nodemailer.createTransport({
-      host: emailHost,
-      port: emailPort,
-      secure:
-        String(process.env.EMAIL_SECURE || emailPort === 465) === "true",
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 20000,
-      auth: {
-        user: emailUser,
-        pass: emailPassword,
-      },
-    })
-  : null;
 
 export const emailConfigured = configured;
 
-// Verify SMTP connection
+// Verify Brevo API credentials
 export async function verifyEmailTransport() {
-  if (!transport) {
-    throw new Error("Email service is not configured. Check your .env file.");
+  if (!configured) {
+    throw new Error(
+      "Email service is not configured. Check your Brevo environment variables.",
+    );
   }
 
   try {
-    await transport.verify();
-    console.log("[EMAIL] SMTP connection verified successfully.");
+    const response = await fetch(`${BREVO_API_URL}/account`, {
+      method: "GET",
+      headers: {
+        "api-key": apiKey,
+        accept: "application/json",
+      },
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      throw new Error(
+        `Brevo verification failed (${response.status}): ${errorBody}`,
+      );
+    }
+
+    console.log("[EMAIL] Brevo API connection verified successfully.");
     return true;
   } catch (error) {
-    console.error("[EMAIL SMTP ERROR]", error.message);
+    console.error("[BREVO VERIFICATION ERROR]", error.message);
     throw error;
   }
 }
 
 // Common email delivery function
 export async function deliverMail({ to, subject, text, html }) {
-  if (!transport) {
+  if (!configured) {
     return false;
   }
 
@@ -72,30 +68,47 @@ export async function deliverMail({ to, subject, text, html }) {
   }
 
   try {
-    const info = await transport.sendMail({
-      from: process.env.EMAIL_FROM || emailUser,
-      to,
+    const recipients = Array.isArray(to) ? to : [to];
+
+    const payload = {
+      sender: {
+        name: senderName,
+        email: senderEmail,
+      },
+      to: recipients.map((email) => ({ email })),
       subject,
-      text,
-      ...(html ? { html } : {}),
+      ...(text ? { textContent: text } : {}),
+      ...(html ? { htmlContent: html } : {}),
+    };
+
+    const response = await fetch(`${BREVO_API_URL}/smtp/email`, {
+      method: "POST",
+      headers: {
+        "api-key": apiKey,
+        "Content-Type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify(payload),
     });
 
-    if (!info.accepted || info.accepted.length === 0) {
-      throw new Error("SMTP did not accept the recipient email.");
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(
+        result.message ||
+          `Brevo email request failed with status ${response.status}`,
+      );
     }
 
     console.log("[EMAIL SENT]", {
-      to,
-      messageId: info.messageId,
-      accepted: info.accepted,
+      to: recipients,
+      messageId: result.messageId,
     });
 
     return true;
   } catch (error) {
     console.error("[EMAIL SEND FAILED]", {
       message: error.message,
-      code: error.code,
-      responseCode: error.responseCode,
     });
 
     throw error;

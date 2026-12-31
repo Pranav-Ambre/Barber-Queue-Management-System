@@ -25,8 +25,6 @@
 -- and contradicts the "safe to re-run" guarantee above.
     -- DROP DATABASE IF EXISTS barber_queue;
 
-CREATE DATABASE IF NOT EXISTS barber_queue CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE barber_queue;
 
 -- =====================================================================
 -- PART 1 : TABLES (final shape, FK-safe creation order)
